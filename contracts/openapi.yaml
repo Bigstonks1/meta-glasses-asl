@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: GlassSign Recognition API
-  version: 1.0.0
+  version: 1.1.0
   summary: Contract between the mobile app (Expo/React Native) and the laptop inference server (FastAPI).
   description: |
     This file is the **single source of truth** for the mobile app ↔ server interface.
@@ -23,7 +23,7 @@ servers:
       host:
         default: localhost
       port:
-        default: "8000"
+        default: "8001"
 
 security:
   - {}
@@ -51,6 +51,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /v1/model:
     get:
@@ -63,6 +64,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModelInfo" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "503":
           $ref: "#/components/responses/ModelNotLoaded"
 
@@ -77,6 +79,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Vocabulary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "503":
           $ref: "#/components/responses/ModelNotLoaded"
 
@@ -107,6 +110,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RecognitionResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "503": { $ref: "#/components/responses/ModelNotLoaded" }
 
@@ -130,6 +134,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RecognitionResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "503": { $ref: "#/components/responses/ModelNotLoaded" }
 
@@ -147,6 +152,7 @@ paths:
         "204":
           description: Recorded
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /v1/sentence:
     post:
@@ -166,6 +172,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SentenceResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "501": { $ref: "#/components/responses/NotImplemented" }
 
 components:
@@ -179,6 +186,11 @@ components:
   responses:
     BadRequest:
       description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing or invalid `X-API-Key` (only when the server sets `ASL_API_KEY`; then required on every endpoint)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -205,7 +217,7 @@ components:
       properties:
         code:
           type: string
-          enum: [bad_request, payload_too_large, model_not_loaded, not_implemented, internal]
+          enum: [bad_request, unauthorized, payload_too_large, model_not_loaded, not_implemented, internal]
         message:
           type: string
         request_id:
@@ -222,7 +234,7 @@ components:
           type: boolean
         api_version:
           type: string
-          examples: ["1.0.0"]
+          examples: ["1.1.0"]
 
     ModelInfo:
       type: object
