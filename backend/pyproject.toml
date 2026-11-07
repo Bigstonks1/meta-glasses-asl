@@ -1,0 +1,38 @@
+[project]
+name = "asl-backend"
+version = "0.1.0"
+description = "GlassSign inference server (asl_server) and ML pipeline (asl_ml)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "pillow",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "httpx",
+    "openapi-core",
+    "ruff",
+    "pyyaml>=6.0.3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/asl_server", "src/asl_ml"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
