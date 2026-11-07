@@ -19,7 +19,7 @@ def test_health_reports_model_state(client, no_model_client):
     assert client.get("/v1/health").json() == {
         "status": "ok",
         "model_loaded": True,
-        "api_version": "1.0.0",
+        "api_version": "1.1.0",
     }
     body = no_model_client.get("/v1/health").json()
     assert body["status"] == "degraded" and body["model_loaded"] is False
@@ -148,7 +148,8 @@ def test_api_key_enforced_only_when_set(tmp_path):
     assert open_client.get("/v1/health").status_code == 200
 
     locked = TestClient(create_app(model_dir="", api_key="s3cret", telemetry_log=tmp_path / "t"))
-    assert locked.get("/v1/health").status_code == 401
+    r = locked.get("/v1/health")
+    assert r.status_code == 401 and r.json()["code"] == "unauthorized"
     assert locked.get("/v1/health", headers={"X-API-Key": "wrong"}).status_code == 401
     assert locked.get("/v1/health", headers={"X-API-Key": "s3cret"}).status_code == 200
 

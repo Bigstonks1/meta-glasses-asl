@@ -8,7 +8,12 @@ from pydantic import BaseModel, Field
 
 FrameSource = Literal["glasses", "phone_camera", "mock"]
 ErrorCode = Literal[
-    "bad_request", "payload_too_large", "model_not_loaded", "not_implemented", "internal"
+    "bad_request",
+    "unauthorized",
+    "payload_too_large",
+    "model_not_loaded",
+    "not_implemented",
+    "internal",
 ]
 
 Point3 = Annotated[list[float], Field(min_length=3, max_length=3)]

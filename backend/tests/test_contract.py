@@ -12,7 +12,7 @@ from asl_server import API_VERSION
 
 SPEC_PATH = Path(__file__).resolve().parents[2] / "contracts" / "openapi.yaml"
 SPEC = OpenAPI.from_file_path(str(SPEC_PATH))
-HOST = "http://localhost:8000"
+HOST = "http://localhost:8001"
 
 LATENCY = {
     "request_id": "abc",
@@ -26,6 +26,8 @@ LATENCY = {
 # (client fixture, method, path, request kwargs, expected status)
 CASES = [
     ("client", "get", "/v1/health", {}, 200),
+    ("locked_client", "get", "/v1/health", {}, 401),
+    ("locked_client", "post", "/v1/recognize/landmarks", {"json": landmarks_body()}, 401),
     ("no_model_client", "get", "/v1/health", {}, 200),
     ("client", "get", "/v1/model", {}, 200),
     ("no_model_client", "get", "/v1/model", {}, 503),

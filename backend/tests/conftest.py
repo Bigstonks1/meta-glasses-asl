@@ -26,6 +26,13 @@ def no_model_client(telemetry_log) -> TestClient:
 
 
 @pytest.fixture
+def locked_client(telemetry_log) -> TestClient:
+    """ASL_API_KEY set; requests here send no X-API-Key."""
+    app = create_app(model_dir=str(FIXTURE_MODEL), api_key="s3cret", telemetry_log=telemetry_log)
+    return TestClient(app)
+
+
+@pytest.fixture
 def model_with_threshold(tmp_path):
     """Client whose model is a copy of the fixture artifact with a different threshold."""
 

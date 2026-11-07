@@ -103,8 +103,7 @@ def create_app(
     async def request_context(request: Request, call_next):
         request.state.request_id = uuid.uuid4().hex
         if api_key and not secrets.compare_digest(request.headers.get("x-api-key", ""), api_key):
-            # The contract has no 401 response/code yet; see backend/README.md.
-            return _error(request, 401, "bad_request", "Missing or invalid X-API-Key")
+            return _error(request, 401, "unauthorized", "Missing or invalid X-API-Key")
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
             return _error(request, 413, "payload_too_large", "Request body too large")
