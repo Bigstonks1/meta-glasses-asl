@@ -147,7 +147,7 @@ export interface components {
             /** @enum {string} */
             status: "ok" | "degraded";
             model_loaded: boolean;
-            /** @example 1.1.0 */
+            /** @example 1.1.1 */
             api_version: string;
         };
         ModelInfo: {
