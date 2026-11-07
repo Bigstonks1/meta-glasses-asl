@@ -29,6 +29,7 @@
     "eslint-config-expo": "~58.0.0",
     "jest": "^30.5.2",
     "jest-expo": "~58.0.0",
+    "js-yaml": "^4.3.2",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -40,7 +41,7 @@
     "test": "jest",
     "test:e2e": "playwright test",
     "gen:api": "npx --yes openapi-typescript@7.13.0 ../contracts/openapi.yaml -o src/api/schema.d.ts",
-    "mock:api": "prism mock ../contracts/openapi.yaml -p 4010",
+    "mock:api": "node scripts/mock-api.mjs 4010",
     "make:mock-frames": "python scripts/make_mock_frames.py"
   },
   "private": true,
