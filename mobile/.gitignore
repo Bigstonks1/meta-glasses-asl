@@ -46,3 +46,4 @@ yarn-error.*
 /blob-report
 /coverage
 /.mock
+/.screens

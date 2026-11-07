@@ -1,0 +1,39 @@
+# Changing the server URL is used for health checks; then restore the emulator default.
+appId: edu.boisestate.glasssign
+env:
+  METRO_URL: http%3A%2F%2F10.0.2.2%3A8092
+---
+- runFlow: subflows/launch.yaml
+- extendedWaitUntil:
+    visible: "Server ready"
+    timeout: 20000
+- tapOn:
+    id: "settings-button"
+- tapOn:
+    id: "server-url-input"
+- eraseText: 40
+- inputText: "http://10.0.2.2:4999"
+- tapOn: "Camera input" # dismiss the keyboard without pressing back
+- scrollUntilVisible:
+    element:
+      id: "save-settings"
+- tapOn:
+    id: "save-settings"
+- extendedWaitUntil:
+    visible: "Can't reach server"
+    timeout: 20000
+- tapOn:
+    id: "settings-button"
+- tapOn:
+    id: "server-url-input"
+- eraseText: 40
+- inputText: "http://10.0.2.2:4010"
+- tapOn: "Camera input" # dismiss the keyboard without pressing back
+- scrollUntilVisible:
+    element:
+      id: "save-settings"
+- tapOn:
+    id: "save-settings"
+- extendedWaitUntil:
+    visible: "Server ready"
+    timeout: 20000

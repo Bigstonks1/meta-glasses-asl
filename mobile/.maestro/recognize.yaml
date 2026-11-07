@@ -1,0 +1,29 @@
+# Core flow with the mock source against the Prism mock (`npm run mock:api`).
+appId: edu.boisestate.glasssign
+env:
+  METRO_URL: http%3A%2F%2F10.0.2.2%3A8092
+---
+- runFlow: subflows/launch.yaml
+- extendedWaitUntil:
+    visible: "Server ready"
+    timeout: 20000
+- assertVisible: "Input: Sample frames.*"
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300 # the countdown keeps the UI busy; don't wait for it to settle
+- assertVisible: "Recognizing"
+- assertVisible: "Finish now"
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300 # the countdown keeps the UI busy; don't wait for it to settle
+- extendedWaitUntil:
+    visible:
+      id: "result-status"
+      text: "Recognized"
+    timeout: 20000
+- assertVisible:
+    id: "speak-text"
+    text: "thank you"
+- assertVisible:
+    id: "prediction-0"
+- assertVisible: "Top guesses"

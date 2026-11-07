@@ -1,0 +1,21 @@
+# Subflow: open the dev client straight into the JS bundle served by Metro.
+# Run Metro with `npx expo start --dev-client --port 8092` (or `npx expo run:android --port 8092`).
+appId: edu.boisestate.glasssign
+---
+- stopApp
+- clearState
+- openLink: "exp+glasssign://?__expo_url=${METRO_URL}&__expo_disable_fab=1&__expo_disable_onboarding=1"
+- runFlow:
+    when:
+      visible: "Continue"
+    commands:
+      - tapOn: "Continue"
+- runFlow:
+    when:
+      visible: "Close"
+    commands:
+      - tapOn: "Close"
+- extendedWaitUntil:
+    visible:
+      id: "listen-button"
+    timeout: 60000
