@@ -87,7 +87,7 @@ artifacts/models/<model_id>/
 ## Backend conventions
 
 - Python **3.12** (not 3.13: MediaPipe wheel support), managed with **uv**. `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run ruff format`.
-- Run the server: `uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8000` (bind `0.0.0.0` so the phone can reach it).
+- Run the server: `uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001` (bind `0.0.0.0` so the phone can reach it; 8000 is taken by Docker/WSL on the dev laptop).
 - MediaPipe: use Holistic (legacy `solutions.holistic`, pinned in `uv.lock`) so landmarks match ASL Citizen's ST-GCN and the Kaggle data. Extract the **full** Holistic output once per clip and cache it under `data/landmarks/`. Models select keypoint subsets from configs.
 - Training: PyTorch, single GPU (RTX 4060, 8 GB). Every run is driven by a YAML config in `backend/configs/`, seeded, and writes to `artifacts/`.
 - Eval: one CLI produces top-1/top-5 tables per condition (clean, each degradation level, glasses set). Results tables come from scripts, never hand-typed.
