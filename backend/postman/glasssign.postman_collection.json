@@ -26,697 +26,682 @@
   },
   "item": [
     {
-      "name": "meta",
-      "item": [
+      "name": "Health",
+      "event": [
         {
-          "name": "Health",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test(\"status enum\", () => pm.expect(b.status).to.be.oneOf([\"ok\", \"degraded\"]));",
-                  "pm.test(\"model_loaded is boolean\", () => pm.expect(b.model_loaded).to.be.a(\"boolean\"));",
-                  "pm.test(\"api_version is 1.0.0\", () => pm.expect(b.api_version).to.eql(\"1.0.0\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/health",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "health"
-              ]
-            },
-            "description": "Liveness and readiness."
-          }
-        },
-        {
-          "name": "Model info",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "const b = pm.response.json();",
-                  "pm.test(\"has ModelInfo fields\", () => {",
-                  "  [\"model_id\", \"architecture\", \"num_classes\", \"num_frames\", \"keypoint_set\", \"confidence_threshold\"].forEach(k => pm.expect(b).to.have.property(k));",
-                  "  pm.expect(b.architecture).to.be.oneOf([\"stgcn\", \"transformer\", \"other\"]);",
-                  "  pm.expect(b.confidence_threshold).to.be.within(0, 1);",
-                  "});",
-                  "pm.collectionVariables.set(\"numClasses\", b.num_classes);",
-                  "pm.collectionVariables.set(\"threshold\", b.confidence_threshold);"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/model",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "model"
-              ]
-            },
-            "description": "Loaded model details (from the artifact's config.json). 503 model_not_loaded if ASL_MODEL_DIR is unset."
-          }
-        },
-        {
-          "name": "Vocabulary",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "const g = pm.response.json().glosses;",
-                  "pm.test(\"one gloss per class\", () => pm.expect(g.length).to.eql(Number(pm.collectionVariables.get(\"numClasses\"))));",
-                  "pm.test(\"glosses have id/gloss/english\", () => g.forEach(x => pm.expect(x).to.have.all.keys(\"id\", \"gloss\", \"english\")));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/vocabulary",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "vocabulary"
-              ]
-            },
-            "description": "Glosses the loaded model can predict."
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const b = pm.response.json();",
+              "pm.test(\"status enum\", () => pm.expect(b.status).to.be.oneOf([\"ok\", \"degraded\"]));",
+              "pm.test(\"model_loaded is boolean\", () => pm.expect(b.model_loaded).to.be.a(\"boolean\"));",
+              "pm.test(\"api_version is 1.0.0\", () => pm.expect(b.api_version).to.eql(\"1.0.0\"));"
+            ]
           }
         }
-      ]
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "health"
+          ]
+        },
+        "description": "Liveness and readiness."
+      }
     },
     {
-      "name": "recognize",
-      "item": [
+      "name": "Model info",
+      "event": [
         {
-          "name": "Recognize frames",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "const resultSchema = {\"type\": \"object\", \"required\": [\"request_id\", \"status\", \"predictions\", \"speak_text\", \"model_id\", \"timings\"], \"properties\": {\"request_id\": {\"type\": \"string\"}, \"client_request_id\": {\"type\": \"string\"}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\", \"no_hands\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10, \"items\": {\"type\": \"object\", \"required\": [\"gloss_id\", \"gloss\", \"english\", \"score\"], \"properties\": {\"gloss_id\": {\"type\": \"integer\", \"minimum\": 0}, \"gloss\": {\"type\": \"string\"}, \"english\": {\"type\": \"string\"}, \"score\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}}}, \"speak_text\": {\"type\": \"string\"}, \"hands_detected_ratio\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"], \"properties\": {\"total_server_ms\": {\"type\": \"number\", \"minimum\": 0}}}}};",
-                  "pm.test(\"body is a RecognitionResult\", () => pm.response.to.have.jsonSchema(resultSchema));",
-                  "const b = pm.response.json();",
-                  "pm.test(\"hands detected -> not no_hands\", () => pm.expect(b.status).to.be.oneOf([\"recognized\", \"low_confidence\"]));",
-                  "pm.test(\"client_request_id echoed\", () => pm.expect(b.client_request_id).to.eql(\"postman-frames\"));",
-                  "pm.test(\"top_k respected\", () => pm.expect(b.predictions.length).to.eql(3));",
-                  "pm.test(\"predictions sorted desc\", () => { const s = b.predictions.map(p => p.score); pm.expect(s).to.eql([...s].sort((x, y) => y - x)); });",
-                  "pm.test(\"status matches threshold\", () => {",
-                  "  const tau = Number(pm.collectionVariables.get(\"threshold\"));",
-                  "  pm.expect(b.status).to.eql(b.predictions[0].score >= tau ? \"recognized\" : \"low_confidence\");",
-                  "  pm.expect(b.speak_text).to.eql(b.status === \"recognized\" ? b.predictions[0].english : \"Sorry, I didn't catch that.\");",
-                  "});",
-                  "pm.test(\"stage timings present\", () => [\"decode_ms\", \"landmarks_ms\", \"inference_ms\", \"total_server_ms\"].forEach(k => pm.expect(b.timings).to.have.property(k)));",
-                  "pm.collectionVariables.set(\"lastRequestId\", b.request_id);"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/recognize/frames",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "recognize",
-                "frames"
-              ]
-            },
-            "description": "12 synthetic solid-orange JPEGs (stub extractor treats non-black frames as having hands).",
-            "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "meta",
-                  "type": "text",
-                  "value": "{\"source\": \"mock\", \"fps\": 15, \"top_k\": 3, \"client_request_id\": \"postman-frames\"}",
-                  "contentType": "application/json"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Recognize frames - no hands",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "const resultSchema = {\"type\": \"object\", \"required\": [\"request_id\", \"status\", \"predictions\", \"speak_text\", \"model_id\", \"timings\"], \"properties\": {\"request_id\": {\"type\": \"string\"}, \"client_request_id\": {\"type\": \"string\"}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\", \"no_hands\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10, \"items\": {\"type\": \"object\", \"required\": [\"gloss_id\", \"gloss\", \"english\", \"score\"], \"properties\": {\"gloss_id\": {\"type\": \"integer\", \"minimum\": 0}, \"gloss\": {\"type\": \"string\"}, \"english\": {\"type\": \"string\"}, \"score\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}}}, \"speak_text\": {\"type\": \"string\"}, \"hands_detected_ratio\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"], \"properties\": {\"total_server_ms\": {\"type\": \"number\", \"minimum\": 0}}}}};",
-                  "pm.test(\"body is a RecognitionResult\", () => pm.response.to.have.jsonSchema(resultSchema));",
-                  "const b = pm.response.json();",
-                  "pm.test(\"status is no_hands\", () => pm.expect(b.status).to.eql(\"no_hands\"));",
-                  "pm.test(\"fallback phrase\", () => pm.expect(b.speak_text).to.eql(\"Sorry, I didn't catch that.\"));",
-                  "pm.test(\"no predictions\", () => pm.expect(b.predictions).to.eql([]));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/recognize/frames",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "recognize",
-                "frames"
-              ]
-            },
-            "description": "8 synthetic black JPEGs -> status no_hands with the fallback phrase.",
-            "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "meta",
-                  "type": "text",
-                  "value": "{\"source\": \"mock\", \"fps\": 15}",
-                  "contentType": "application/json"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/black.jpg"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Recognize frames - too few (400)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-                  "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
-                  "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
-                  "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/recognize/frames",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "recognize",
-                "frames"
-              ]
-            },
-            "description": "Only 3 frames (minimum is 8) -> 400 bad_request.",
-            "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "meta",
-                  "type": "text",
-                  "value": "{\"source\": \"mock\", \"fps\": 15}",
-                  "contentType": "application/json"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Recognize frames - bad meta (400)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-                  "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
-                  "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
-                  "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/recognize/frames",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "recognize",
-                "frames"
-              ]
-            },
-            "description": "fps out of range -> 400 bad_request (not FastAPI's default 422).",
-            "body": {
-              "mode": "formdata",
-              "formdata": [
-                {
-                  "key": "meta",
-                  "type": "text",
-                  "value": "{\"source\": \"mock\", \"fps\": 0}",
-                  "contentType": "application/json"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                },
-                {
-                  "key": "frames",
-                  "type": "file",
-                  "src": "frames/orange.jpg"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Recognize landmarks",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "// Synthetic landmark sequence (never dataset-derived).",
-                  "const frames = [];",
-                  "for (let i = 0; i < 16; i++) {",
-                  "  frames.push({",
-                  "    t_ms: i * 66,",
-                  "    pose: Array.from({ length: 33 }, () => [0.5, 0.5, 0, 1]),",
-                  "    right_hand: Array.from({ length: 21 }, () => [0.4 + i * 0.01, 0.4, 0]),",
-                  "    left_hand: null,",
-                  "  });",
-                  "}",
-                  "pm.variables.set(\"landmarksBody\", JSON.stringify({",
-                  "  source: \"mock\", fps: 15, top_k: 3, client_request_id: \"postman-landmarks\", frames,",
-                  "}));"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "const resultSchema = {\"type\": \"object\", \"required\": [\"request_id\", \"status\", \"predictions\", \"speak_text\", \"model_id\", \"timings\"], \"properties\": {\"request_id\": {\"type\": \"string\"}, \"client_request_id\": {\"type\": \"string\"}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\", \"no_hands\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10, \"items\": {\"type\": \"object\", \"required\": [\"gloss_id\", \"gloss\", \"english\", \"score\"], \"properties\": {\"gloss_id\": {\"type\": \"integer\", \"minimum\": 0}, \"gloss\": {\"type\": \"string\"}, \"english\": {\"type\": \"string\"}, \"score\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}}}, \"speak_text\": {\"type\": \"string\"}, \"hands_detected_ratio\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"], \"properties\": {\"total_server_ms\": {\"type\": \"number\", \"minimum\": 0}}}}};",
-                  "pm.test(\"body is a RecognitionResult\", () => pm.response.to.have.jsonSchema(resultSchema));",
-                  "const b = pm.response.json();",
-                  "pm.test(\"client_request_id echoed\", () => pm.expect(b.client_request_id).to.eql(\"postman-landmarks\"));",
-                  "pm.test(\"hands_detected_ratio is 1\", () => pm.expect(b.hands_detected_ratio).to.eql(1));",
-                  "pm.test(\"no decode/landmark stages\", () => { pm.expect(b.timings).to.not.have.property(\"decode_ms\"); pm.expect(b.timings).to.not.have.property(\"landmarks_ms\"); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/recognize/landmarks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "recognize",
-                "landmarks"
-              ]
-            },
-            "description": "Synthetic landmark sequence built in the pre-request script.",
-            "body": {
-              "mode": "raw",
-              "raw": "{{landmarksBody}}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Recognize landmarks - missing frames (400)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-                  "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
-                  "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
-                  "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/recognize/landmarks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "recognize",
-                "landmarks"
-              ]
-            },
-            "description": "Missing required fields -> 400 bad_request.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"fps\": 15\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const b = pm.response.json();",
+              "pm.test(\"has ModelInfo fields\", () => {",
+              "  [\"model_id\", \"architecture\", \"num_classes\", \"num_frames\", \"keypoint_set\", \"confidence_threshold\"].forEach(k => pm.expect(b).to.have.property(k));",
+              "  pm.expect(b.architecture).to.be.oneOf([\"stgcn\", \"transformer\", \"other\"]);",
+              "  pm.expect(b.confidence_threshold).to.be.within(0, 1);",
+              "});",
+              "pm.collectionVariables.set(\"numClasses\", b.num_classes);",
+              "pm.collectionVariables.set(\"threshold\", b.confidence_threshold);"
+            ]
           }
         }
-      ]
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/model",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "model"
+          ]
+        },
+        "description": "Loaded model details (from the artifact's config.json). 503 model_not_loaded if ASL_MODEL_DIR is unset."
+      }
     },
     {
-      "name": "telemetry & stretch",
-      "item": [
+      "name": "Vocabulary",
+      "event": [
         {
-          "name": "Report latency",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 204\", () => pm.response.to.have.status(204));",
-                  "pm.test(\"empty body\", () => pm.expect(pm.response.text()).to.eql(\"\"));"
-                ]
-              }
-            }
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const g = pm.response.json().glosses;",
+              "pm.test(\"one gloss per class\", () => pm.expect(g.length).to.eql(Number(pm.collectionVariables.get(\"numClasses\"))));",
+              "pm.test(\"glosses have id/gloss/english\", () => g.forEach(x => pm.expect(x).to.have.all.keys(\"id\", \"gloss\", \"english\")));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/vocabulary",
+          "host": [
+            "{{baseUrl}}"
           ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/telemetry/latency",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "telemetry",
-                "latency"
-              ]
+          "path": [
+            "v1",
+            "vocabulary"
+          ]
+        },
+        "description": "Glosses the loaded model can predict."
+      }
+    },
+    {
+      "name": "Recognize frames",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const resultSchema = {\"type\": \"object\", \"required\": [\"request_id\", \"status\", \"predictions\", \"speak_text\", \"model_id\", \"timings\"], \"properties\": {\"request_id\": {\"type\": \"string\"}, \"client_request_id\": {\"type\": \"string\"}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\", \"no_hands\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10, \"items\": {\"type\": \"object\", \"required\": [\"gloss_id\", \"gloss\", \"english\", \"score\"], \"properties\": {\"gloss_id\": {\"type\": \"integer\", \"minimum\": 0}, \"gloss\": {\"type\": \"string\"}, \"english\": {\"type\": \"string\"}, \"score\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}}}, \"speak_text\": {\"type\": \"string\"}, \"hands_detected_ratio\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"], \"properties\": {\"total_server_ms\": {\"type\": \"number\", \"minimum\": 0}}}}};",
+              "pm.test(\"body is a RecognitionResult\", () => pm.response.to.have.jsonSchema(resultSchema));",
+              "const b = pm.response.json();",
+              "pm.test(\"hands detected -> not no_hands\", () => pm.expect(b.status).to.be.oneOf([\"recognized\", \"low_confidence\"]));",
+              "pm.test(\"client_request_id echoed\", () => pm.expect(b.client_request_id).to.eql(\"postman-frames\"));",
+              "pm.test(\"top_k respected\", () => pm.expect(b.predictions.length).to.eql(3));",
+              "pm.test(\"predictions sorted desc\", () => { const s = b.predictions.map(p => p.score); pm.expect(s).to.eql([...s].sort((x, y) => y - x)); });",
+              "pm.test(\"status matches threshold\", () => {",
+              "  const tau = Number(pm.collectionVariables.get(\"threshold\"));",
+              "  pm.expect(b.status).to.eql(b.predictions[0].score >= tau ? \"recognized\" : \"low_confidence\");",
+              "  pm.expect(b.speak_text).to.eql(b.status === \"recognized\" ? b.predictions[0].english : \"Sorry, I didn't catch that.\");",
+              "});",
+              "pm.test(\"stage timings present\", () => [\"decode_ms\", \"landmarks_ms\", \"inference_ms\", \"total_server_ms\"].forEach(k => pm.expect(b.timings).to.have.property(k)));",
+              "pm.collectionVariables.set(\"lastRequestId\", b.request_id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/recognize/frames",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "recognize",
+            "frames"
+          ]
+        },
+        "description": "12 synthetic solid-orange JPEGs (stub extractor treats non-black frames as having hands).",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "meta",
+              "type": "text",
+              "value": "{\"source\": \"mock\", \"fps\": 15, \"top_k\": 3, \"client_request_id\": \"postman-frames\"}",
+              "contentType": "application/json"
             },
-            "description": "Client timestamps for one recognition (uses request_id from 'Recognize frames').",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"request_id\": \"{{lastRequestId}}\",\n  \"client_request_id\": \"postman-frames\",\n  \"source\": \"mock\",\n  \"capture_start_ms_epoch\": 1762500000000,\n  \"capture_end_ms_epoch\": 1762500002500,\n  \"request_sent_ms_epoch\": 1762500002600,\n  \"response_received_ms_epoch\": 1762500002900,\n  \"tts_start_ms_epoch\": 1762500002950,\n  \"frame_count\": 12,\n  \"payload_bytes\": 8400,\n  \"network\": \"wifi\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
             }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Recognize frames - no hands",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const resultSchema = {\"type\": \"object\", \"required\": [\"request_id\", \"status\", \"predictions\", \"speak_text\", \"model_id\", \"timings\"], \"properties\": {\"request_id\": {\"type\": \"string\"}, \"client_request_id\": {\"type\": \"string\"}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\", \"no_hands\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10, \"items\": {\"type\": \"object\", \"required\": [\"gloss_id\", \"gloss\", \"english\", \"score\"], \"properties\": {\"gloss_id\": {\"type\": \"integer\", \"minimum\": 0}, \"gloss\": {\"type\": \"string\"}, \"english\": {\"type\": \"string\"}, \"score\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}}}, \"speak_text\": {\"type\": \"string\"}, \"hands_detected_ratio\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"], \"properties\": {\"total_server_ms\": {\"type\": \"number\", \"minimum\": 0}}}}};",
+              "pm.test(\"body is a RecognitionResult\", () => pm.response.to.have.jsonSchema(resultSchema));",
+              "const b = pm.response.json();",
+              "pm.test(\"status is no_hands\", () => pm.expect(b.status).to.eql(\"no_hands\"));",
+              "pm.test(\"fallback phrase\", () => pm.expect(b.speak_text).to.eql(\"Sorry, I didn't catch that.\"));",
+              "pm.test(\"no predictions\", () => pm.expect(b.predictions).to.eql([]));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/recognize/frames",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "recognize",
+            "frames"
+          ]
+        },
+        "description": "8 synthetic black JPEGs -> status no_hands with the fallback phrase.",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "meta",
+              "type": "text",
+              "value": "{\"source\": \"mock\", \"fps\": 15}",
+              "contentType": "application/json"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/black.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Recognize frames - too few (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
+              "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/recognize/frames",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "recognize",
+            "frames"
+          ]
+        },
+        "description": "Only 3 frames (minimum is 8) -> 400 bad_request.",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "meta",
+              "type": "text",
+              "value": "{\"source\": \"mock\", \"fps\": 15}",
+              "contentType": "application/json"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Recognize frames - bad meta (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
+              "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/recognize/frames",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "recognize",
+            "frames"
+          ]
+        },
+        "description": "fps out of range -> 400 bad_request (not FastAPI's default 422).",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "meta",
+              "type": "text",
+              "value": "{\"source\": \"mock\", \"fps\": 0}",
+              "contentType": "application/json"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Recognize landmarks",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Synthetic landmark sequence (never dataset-derived).",
+              "const frames = [];",
+              "for (let i = 0; i < 16; i++) {",
+              "  frames.push({",
+              "    t_ms: i * 66,",
+              "    pose: Array.from({ length: 33 }, () => [0.5, 0.5, 0, 1]),",
+              "    right_hand: Array.from({ length: 21 }, () => [0.4 + i * 0.01, 0.4, 0]),",
+              "    left_hand: null,",
+              "  });",
+              "}",
+              "pm.variables.set(\"landmarksBody\", JSON.stringify({",
+              "  source: \"mock\", fps: 15, top_k: 3, client_request_id: \"postman-landmarks\", frames,",
+              "}));"
+            ]
           }
         },
         {
-          "name": "Report latency - invalid (400)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-                  "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
-                  "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
-                  "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/telemetry/latency",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "telemetry",
-                "latency"
-              ]
-            },
-            "description": "Missing required timestamps -> 400 bad_request.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"request_id\": \"x\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const resultSchema = {\"type\": \"object\", \"required\": [\"request_id\", \"status\", \"predictions\", \"speak_text\", \"model_id\", \"timings\"], \"properties\": {\"request_id\": {\"type\": \"string\"}, \"client_request_id\": {\"type\": \"string\"}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\", \"no_hands\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10, \"items\": {\"type\": \"object\", \"required\": [\"gloss_id\", \"gloss\", \"english\", \"score\"], \"properties\": {\"gloss_id\": {\"type\": \"integer\", \"minimum\": 0}, \"gloss\": {\"type\": \"string\"}, \"english\": {\"type\": \"string\"}, \"score\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}}}, \"speak_text\": {\"type\": \"string\"}, \"hands_detected_ratio\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"], \"properties\": {\"total_server_ms\": {\"type\": \"number\", \"minimum\": 0}}}}};",
+              "pm.test(\"body is a RecognitionResult\", () => pm.response.to.have.jsonSchema(resultSchema));",
+              "const b = pm.response.json();",
+              "pm.test(\"client_request_id echoed\", () => pm.expect(b.client_request_id).to.eql(\"postman-landmarks\"));",
+              "pm.test(\"hands_detected_ratio is 1\", () => pm.expect(b.hands_detected_ratio).to.eql(1));",
+              "pm.test(\"no decode/landmark stages\", () => { pm.expect(b.timings).to.not.have.property(\"decode_ms\"); pm.expect(b.timings).to.not.have.property(\"landmarks_ms\"); });"
+            ]
           }
-        },
-        {
-          "name": "Compose sentence (stretch, 501)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 501\", () => pm.response.to.have.status(501));",
-                  "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
-                  "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
-                  "pm.test(\"code is not_implemented\", () => pm.expect(pm.response.json().code).to.eql(\"not_implemented\"));"
-                ]
-              }
-            }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/recognize/landmarks",
+          "host": [
+            "{{baseUrl}}"
           ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/sentence",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "sentence"
-              ]
-            },
-            "description": "Stretch endpoint: returns 501 not_implemented until built.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"glosses\": [\"ME\", \"WANT\", \"COFFEE\"]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+          "path": [
+            "v1",
+            "recognize",
+            "landmarks"
+          ]
+        },
+        "description": "Synthetic landmark sequence built in the pre-request script.",
+        "body": {
+          "mode": "raw",
+          "raw": "{{landmarksBody}}",
+          "options": {
+            "raw": {
+              "language": "json"
             }
           }
         }
-      ]
+      }
+    },
+    {
+      "name": "Recognize landmarks - missing frames (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
+              "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/recognize/landmarks",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "recognize",
+            "landmarks"
+          ]
+        },
+        "description": "Missing required fields -> 400 bad_request.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fps\": 15\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Report latency",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 204\", () => pm.response.to.have.status(204));",
+              "pm.test(\"empty body\", () => pm.expect(pm.response.text()).to.eql(\"\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/telemetry/latency",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "telemetry",
+            "latency"
+          ]
+        },
+        "description": "Client timestamps for one recognition (uses request_id from 'Recognize frames').",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"request_id\": \"{{lastRequestId}}\",\n  \"client_request_id\": \"postman-frames\",\n  \"source\": \"mock\",\n  \"capture_start_ms_epoch\": 1762500000000,\n  \"capture_end_ms_epoch\": 1762500002500,\n  \"request_sent_ms_epoch\": 1762500002600,\n  \"response_received_ms_epoch\": 1762500002900,\n  \"tts_start_ms_epoch\": 1762500002950,\n  \"frame_count\": 12,\n  \"payload_bytes\": 8400,\n  \"network\": \"wifi\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Report latency - invalid (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
+              "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/telemetry/latency",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "telemetry",
+            "latency"
+          ]
+        },
+        "description": "Missing required timestamps -> 400 bad_request.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"request_id\": \"x\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Compose sentence (stretch, 501)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 501\", () => pm.response.to.have.status(501));",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
+              "pm.test(\"code is not_implemented\", () => pm.expect(pm.response.json().code).to.eql(\"not_implemented\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/sentence",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "sentence"
+          ]
+        },
+        "description": "Stretch endpoint: returns 501 not_implemented until built.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"glosses\": [\"ME\", \"WANT\", \"COFFEE\"]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
     }
   ],
   "variable": [
