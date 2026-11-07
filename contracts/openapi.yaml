@@ -1,0 +1,518 @@
+openapi: 3.1.0
+info:
+  title: GlassSign Recognition API
+  version: 1.0.0
+  summary: Contract between the mobile app (Expo/React Native) and the laptop inference server (FastAPI).
+  description: |
+    This file is the **single source of truth** for the mobile app ↔ server interface.
+    Changes go through the contract-change process in `AGENTS.md`. Never edit this file from a feature worktree.
+
+    Conventions:
+    - All paths are versioned under `/v1`.
+    - JSON field names are `snake_case`.
+    - Timestamps are integer milliseconds since the Unix epoch (`*_ms_epoch`) or relative to clip start (`t_ms`).
+    - Landmark coordinates are MediaPipe-normalized: `x`, `y` in [0, 1] relative to image width/height, `z` relative depth.
+    - Endpoints tagged `stretch` may return `501 Not Implemented` until built.
+  license:
+    name: Proprietary (course project)
+
+servers:
+  - url: http://{host}:{port}
+    description: Laptop server on the local network (or via tunnel)
+    variables:
+      host:
+        default: localhost
+      port:
+        default: "8000"
+
+security:
+  - {}
+  - apiKey: []
+
+tags:
+  - name: meta
+    description: Health, model, and vocabulary info
+  - name: recognize
+    description: Isolated sign recognition
+  - name: telemetry
+    description: Client-side latency reporting for the evaluation
+  - name: stretch
+    description: Stretch-goal endpoints (may return 501)
+
+paths:
+  /v1/health:
+    get:
+      tags: [meta]
+      operationId: getHealth
+      summary: Liveness and readiness
+      responses:
+        "200":
+          description: Server is up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /v1/model:
+    get:
+      tags: [meta]
+      operationId: getModel
+      summary: Info about the currently loaded model
+      responses:
+        "200":
+          description: Loaded model
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelInfo" }
+        "503":
+          $ref: "#/components/responses/ModelNotLoaded"
+
+  /v1/vocabulary:
+    get:
+      tags: [meta]
+      operationId: getVocabulary
+      summary: The gloss vocabulary the loaded model can predict
+      responses:
+        "200":
+          description: Vocabulary
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Vocabulary" }
+        "503":
+          $ref: "#/components/responses/ModelNotLoaded"
+
+  /v1/recognize/frames:
+    post:
+      tags: [recognize]
+      operationId: recognizeFrames
+      summary: Recognize one isolated sign from a window of JPEG frames
+      description: |
+        The client sends the frames captured during one push-to-recognize window, in temporal order.
+        The server decodes them, runs MediaPipe Holistic, then the classifier.
+
+        Client guidance: ≤ 640 px long side, JPEG quality ≈ 70, ~15 fps, 8–90 frames.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/FramesRequest" }
+            encoding:
+              frames:
+                contentType: image/jpeg
+              meta:
+                contentType: application/json
+      responses:
+        "200":
+          description: Recognition result. `status` may be `low_confidence` or `no_hands`, which is still a 200
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecognitionResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "503": { $ref: "#/components/responses/ModelNotLoaded" }
+
+  /v1/recognize/landmarks:
+    post:
+      tags: [recognize]
+      operationId: recognizeLandmarks
+      summary: Recognize one isolated sign from a precomputed landmark sequence
+      description: |
+        Used by tests, by Kaggle-format data, and by the on-device-landmarks stretch path.
+        Skips MediaPipe on the server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LandmarksRequest" }
+      responses:
+        "200":
+          description: Recognition result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecognitionResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "503": { $ref: "#/components/responses/ModelNotLoaded" }
+
+  /v1/telemetry/latency:
+    post:
+      tags: [telemetry]
+      operationId: reportLatency
+      summary: Report client-side timestamps for one recognition (for the latency study)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LatencyReport" }
+      responses:
+        "204":
+          description: Recorded
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /v1/sentence:
+    post:
+      tags: [stretch]
+      operationId: composeSentence
+      summary: "[Stretch] Turn a sequence of recognized glosses into an English sentence"
+      x-stretch: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SentenceRequest" }
+      responses:
+        "200":
+          description: Composed sentence
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SentenceResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Optional. Only enforced when the server sets `ASL_API_KEY` (e.g., when exposed through a tunnel).
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PayloadTooLarge:
+      description: Too many frames or the request body is too large
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ModelNotLoaded:
+      description: No model loaded yet
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotImplemented:
+      description: Stretch endpoint not built yet
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [bad_request, payload_too_large, model_not_loaded, not_implemented, internal]
+        message:
+          type: string
+        request_id:
+          type: string
+
+    Health:
+      type: object
+      required: [status, model_loaded, api_version]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        model_loaded:
+          type: boolean
+        api_version:
+          type: string
+          examples: ["1.0.0"]
+
+    ModelInfo:
+      type: object
+      required: [model_id, architecture, num_classes, num_frames, keypoint_set, confidence_threshold]
+      properties:
+        model_id:
+          type: string
+          examples: ["tfm-aug-v3"]
+        architecture:
+          type: string
+          enum: [stgcn, transformer, other]
+        num_classes:
+          type: integer
+          minimum: 1
+          examples: [250]
+        num_frames:
+          type: integer
+          description: Frames the model resamples each clip to
+          examples: [64]
+        keypoint_set:
+          type: string
+          description: Named keypoint selection the model uses (defined in backend/configs)
+          examples: ["openhands27", "hands_pose_lips"]
+        confidence_threshold:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: τ. Top-1 scores below this produce `status = low_confidence`
+        trained_at:
+          type: string
+          format: date-time
+
+    Vocabulary:
+      type: object
+      required: [glosses]
+      properties:
+        glosses:
+          type: array
+          items: { $ref: "#/components/schemas/Gloss" }
+
+    Gloss:
+      type: object
+      required: [id, gloss, english]
+      properties:
+        id:
+          type: integer
+          minimum: 0
+          description: Class index
+        gloss:
+          type: string
+          description: Canonical ASL gloss label (uppercase)
+          examples: ["THANKYOU"]
+        english:
+          type: string
+          description: Text to speak
+          examples: ["thank you"]
+
+    FrameSource:
+      type: string
+      enum: [glasses, phone_camera, mock]
+
+    FramesMeta:
+      type: object
+      required: [fps, source]
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        client_request_id:
+          type: string
+          description: Client-generated id, echoed back, used to join with telemetry
+        source: { $ref: "#/components/schemas/FrameSource" }
+        fps:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 60
+        frame_timestamps_ms:
+          type: array
+          description: Optional per-frame t_ms relative to the first frame
+          items: { type: integer, minimum: 0 }
+        source_resolution:
+          type: array
+          description: Width and height of the original stream before downsampling
+          items: { type: integer }
+          minItems: 2
+          maxItems: 2
+        top_k:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+        store_landmarks:
+          type: boolean
+          default: false
+          description: Opt-in. Server persists extracted landmarks (never raw frames) for analysis
+
+    FramesRequest:
+      type: object
+      required: [meta, frames]
+      properties:
+        meta:
+          $ref: "#/components/schemas/FramesMeta"
+        frames:
+          type: array
+          minItems: 8
+          maxItems: 90
+          items:
+            type: string
+            contentMediaType: image/jpeg
+
+    Point3:
+      type: array
+      description: "[x, y, z]"
+      items: { type: number }
+      minItems: 3
+      maxItems: 3
+
+    Point4:
+      type: array
+      description: "[x, y, z, visibility]"
+      items: { type: number }
+      minItems: 4
+      maxItems: 4
+
+    LandmarkFrame:
+      type: object
+      required: [t_ms, pose]
+      properties:
+        t_ms:
+          type: integer
+          minimum: 0
+        pose:
+          type: array
+          description: 33 MediaPipe pose landmarks
+          items: { $ref: "#/components/schemas/Point4" }
+          minItems: 33
+          maxItems: 33
+        left_hand:
+          description: 21 landmarks, or null if not detected
+          oneOf:
+            - type: "null"
+            - type: array
+              items: { $ref: "#/components/schemas/Point3" }
+              minItems: 21
+              maxItems: 21
+        right_hand:
+          description: 21 landmarks, or null if not detected
+          oneOf:
+            - type: "null"
+            - type: array
+              items: { $ref: "#/components/schemas/Point3" }
+              minItems: 21
+              maxItems: 21
+        face:
+          description: Optional 468 face-mesh landmarks (omit to save bandwidth; models use at most a lips subset)
+          oneOf:
+            - type: "null"
+            - type: array
+              items: { $ref: "#/components/schemas/Point3" }
+              minItems: 468
+              maxItems: 468
+
+    LandmarksRequest:
+      type: object
+      required: [fps, frames, source]
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        client_request_id:
+          type: string
+        source: { $ref: "#/components/schemas/FrameSource" }
+        fps:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 60
+        top_k:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+        frames:
+          type: array
+          minItems: 8
+          maxItems: 300
+          items: { $ref: "#/components/schemas/LandmarkFrame" }
+
+    Prediction:
+      type: object
+      required: [gloss_id, gloss, english, score]
+      properties:
+        gloss_id: { type: integer, minimum: 0 }
+        gloss: { type: string }
+        english: { type: string }
+        score:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Softmax probability
+
+    StageTimings:
+      type: object
+      required: [total_server_ms]
+      properties:
+        decode_ms: { type: number, minimum: 0 }
+        landmarks_ms: { type: number, minimum: 0 }
+        inference_ms: { type: number, minimum: 0 }
+        total_server_ms: { type: number, minimum: 0 }
+
+    RecognitionResult:
+      type: object
+      required: [request_id, status, predictions, speak_text, model_id, timings]
+      properties:
+        request_id:
+          type: string
+          description: Server-generated id
+        client_request_id:
+          type: string
+          description: Echo of the client id, if provided
+        status:
+          type: string
+          enum: [recognized, low_confidence, no_hands]
+          description: |
+            - `recognized`: top-1 score ≥ τ; speak `speak_text`.
+            - `low_confidence`: top-1 < τ; `speak_text` is the fallback phrase.
+            - `no_hands`: no hand detected in enough frames; `speak_text` is the fallback phrase.
+        predictions:
+          type: array
+          description: Top-k, sorted by score descending. May be empty when status is `no_hands`
+          items: { $ref: "#/components/schemas/Prediction" }
+          maxItems: 10
+        speak_text:
+          type: string
+          description: Exactly what the app should say aloud
+          examples: ["thank you", "Sorry, I didn't catch that."]
+        hands_detected_ratio:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Fraction of frames with ≥ 1 hand detected
+        model_id:
+          type: string
+        timings:
+          $ref: "#/components/schemas/StageTimings"
+
+    LatencyReport:
+      type: object
+      required: [request_id, source, capture_start_ms_epoch, capture_end_ms_epoch, request_sent_ms_epoch, response_received_ms_epoch]
+      properties:
+        request_id:
+          type: string
+          description: The `request_id` from the RecognitionResult
+        client_request_id:
+          type: string
+        session_id:
+          type: string
+          format: uuid
+        source: { $ref: "#/components/schemas/FrameSource" }
+        capture_start_ms_epoch: { type: integer }
+        capture_end_ms_epoch:
+          type: integer
+          description: Sign end (wearer tapped stop, or the window timed out)
+        request_sent_ms_epoch: { type: integer }
+        response_received_ms_epoch: { type: integer }
+        tts_start_ms_epoch:
+          type: integer
+          description: When TTS began speaking (omit if TTS was skipped)
+        frame_count: { type: integer, minimum: 0 }
+        payload_bytes: { type: integer, minimum: 0 }
+        network:
+          type: string
+          enum: [wifi, hotspot, tunnel, unknown]
+
+    SentenceRequest:
+      type: object
+      required: [glosses]
+      properties:
+        glosses:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string }
+          examples: [["ME", "WANT", "COFFEE"]]
+
+    SentenceResult:
+      type: object
+      required: [sentence]
+      properties:
+        sentence:
+          type: string
+          examples: ["I want coffee."]
+        model:
+          type: string

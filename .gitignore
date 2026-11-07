@@ -1,0 +1,56 @@
+# --- Data & models: NEVER commit (ASL Citizen license forbids redistribution) ---
+data/
+artifacts/
+*.mp4
+*.mov
+*.avi
+*.webm
+*.npy
+*.npz
+*.parquet
+*.h5
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.tflite
+*.mlmodel
+*.mlpackage/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.ipynb_checkpoints/
+
+# --- Node / Expo ---
+node_modules/
+.expo/
+dist/
+web-build/
+mobile/ios/
+mobile/android/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.keystore
+
+# --- Env & secrets ---
+.env
+.env.*
+!.env.example
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# --- Claude Code local settings ---
+.claude/settings.local.json
