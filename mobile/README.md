@@ -32,6 +32,17 @@ npx expo start --dev-client --port 8092
 maestro test .maestro
 ```
 
+### Windows native build: path length
+
+`npx expo run:android` from this worktree fails in `buildCMakeDebug` because the
+react-native-safe-area-context codegen object path is longer than 260 characters
+(ninja ignores `LongPathsEnabled`, and `subst` doesn't help because Node resolves
+the real path). What worked: build from a short copy (e.g. `C:\gs\mobile`, after
+`npm ci` and `npx expo prebuild -p android`) and add
+`externalNativeBuild { cmake { buildStagingDirectory "C:/cx" } }` to the `android {}`
+block of the generated `android/app/build.gradle`. Once the dev client is installed,
+Metro can serve the JS from this worktree as usual.
+
 ## Server URL
 
 A runtime setting (Settings screen), stored on the device. Defaults point at the Prism mock: `http://localhost:4010` (web/iOS) and `http://10.0.2.2:4010` (Android emulator). For the real server use the laptop's LAN address, e.g. `http://192.168.1.20:8001`.
