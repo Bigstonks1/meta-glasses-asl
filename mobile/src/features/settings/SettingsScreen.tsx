@@ -1,0 +1,167 @@
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { AVAILABLE_SOURCES } from '../../sources';
+import { type FrameSourceKind, SOURCE_LABELS } from '../../sources/types';
+import { color, font, size, space, touch } from '../../ui/tokens';
+import { type Settings, validateServerUrl } from './settings';
+
+const SOURCE_HINT: Record<FrameSourceKind, string> = {
+  glasses: 'Oakley Meta glasses over Bluetooth.',
+  phone_camera: "The phone's rear camera. Use this if the glasses stream fails.",
+  mock: 'Bundled sample frames, for testing without a camera.',
+};
+
+type Props = {
+  initial: Settings;
+  onSave: (next: Settings) => void;
+  onCancel: () => void;
+};
+
+export function SettingsScreen({ initial, onSave, onCancel }: Props) {
+  const [serverUrl, setServerUrl] = useState(initial.serverUrl);
+  const [apiKey, setApiKey] = useState(initial.apiKey);
+  const [source, setSource] = useState<FrameSourceKind>(
+    AVAILABLE_SOURCES.includes(initial.source) ? initial.source : AVAILABLE_SOURCES[0],
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  const save = () => {
+    const problem = validateServerUrl(serverUrl);
+    setError(problem);
+    if (!problem) onSave({ serverUrl: serverUrl.trim(), apiKey: apiKey.trim(), source });
+  };
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <Text style={styles.title} accessibilityRole="header">
+        Settings
+      </Text>
+
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="server-url-label">
+          Server address
+        </Text>
+        <TextInput
+          testID="server-url-input"
+          accessibilityLabelledBy="server-url-label"
+          accessibilityLabel="Server address"
+          value={serverUrl}
+          onChangeText={setServerUrl}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          style={[styles.input, error && styles.inputError]}
+        />
+        <Text style={error ? styles.error : styles.hint} testID="server-url-hint">
+          {error ?? "Your laptop's address on the same Wi-Fi, for example http://192.168.1.20:8001"}
+        </Text>
+      </View>
+
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="api-key-label">
+          API key (optional)
+        </Text>
+        <TextInput
+          testID="api-key-input"
+          accessibilityLabelledBy="api-key-label"
+          accessibilityLabel="API key"
+          value={apiKey}
+          onChangeText={setApiKey}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+          style={styles.input}
+        />
+        <Text style={styles.hint}>Only needed when the server is reached through a tunnel.</Text>
+      </View>
+
+      <View style={styles.field} accessibilityRole="radiogroup">
+        <Text style={styles.label}>Camera input</Text>
+        {AVAILABLE_SOURCES.map((kind) => {
+          const selected = kind === source;
+          return (
+            <Pressable
+              key={kind}
+              testID={`source-${kind}`}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              onPress={() => setSource(kind)}
+              style={[styles.option, selected && styles.optionSelected]}
+            >
+              <View style={[styles.radio, selected && styles.radioSelected]} />
+              <View style={styles.optionText}>
+                <Text style={styles.optionTitle}>{SOURCE_LABELS[kind]}</Text>
+                <Text style={styles.hint}>{SOURCE_HINT[kind]}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={styles.actions}>
+        <Pressable testID="save-settings" accessibilityRole="button" onPress={save} style={styles.primary}>
+          <Text style={styles.primaryText}>Save</Text>
+        </Pressable>
+        <Pressable testID="cancel-settings" accessibilityRole="button" onPress={onCancel} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Cancel</Text>
+        </Pressable>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: color.paper },
+  content: { padding: space.l, paddingTop: space.xl, gap: space.xl, maxWidth: 560, width: '100%', alignSelf: 'center' },
+  title: { fontFamily: font.display, fontSize: size.title + 10, letterSpacing: -0.5, color: color.ink },
+  field: { gap: space.s },
+  label: { fontFamily: font.text, fontSize: size.body, fontWeight: '700', color: color.ink },
+  input: {
+    minHeight: touch.min + 8,
+    borderWidth: 2,
+    borderColor: color.ink,
+    paddingHorizontal: space.m,
+    fontFamily: font.text,
+    fontSize: size.body,
+    color: color.ink,
+    backgroundColor: color.paper,
+  },
+  inputError: { borderColor: color.danger },
+  hint: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.muted },
+  error: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.danger },
+  option: {
+    minHeight: touch.min + 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.m,
+    paddingVertical: space.m,
+    borderBottomWidth: 1,
+    borderBottomColor: color.rule,
+  },
+  optionSelected: { borderBottomColor: color.ink },
+  radio: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: color.ink },
+  radioSelected: { backgroundColor: color.live, borderColor: color.live },
+  optionText: { flex: 1, gap: 2 },
+  optionTitle: { fontFamily: font.display, fontSize: size.lead + 2, color: color.ink },
+  actions: { flexDirection: 'row', gap: space.m },
+  primary: {
+    flex: 1,
+    minHeight: touch.min + 12,
+    borderRadius: (touch.min + 12) / 2,
+    backgroundColor: color.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryText: { fontFamily: font.text, fontSize: size.lead, fontWeight: '700', color: color.paper },
+  secondary: {
+    flex: 1,
+    minHeight: touch.min + 12,
+    borderRadius: (touch.min + 12) / 2,
+    borderWidth: 2,
+    borderColor: color.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryText: { fontFamily: font.text, fontSize: size.lead, fontWeight: '700', color: color.ink },
+});

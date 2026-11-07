@@ -1,0 +1,158 @@
+import { createApiClient, type RecognitionResult } from '../../../api/client';
+import type { Capture, FrameSource } from '../../../sources/types';
+import { fakeServer, RESULT } from '../../../test/fakeServer';
+import { describeResult } from '../describeResult';
+import { capFrames, runRecognition } from '../runRecognition';
+
+jest.mock('../../../api/appendJpeg', () => ({ appendJpeg: jest.fn(async () => 500) }));
+
+const SESSION = '4b7c8a1e-2f3d-4e5f-9a6b-7c8d9e0f1a2b';
+
+function fakeSource(frameCount: number, extra: Partial<Capture> = {}): FrameSource & { started: boolean } {
+  const source = {
+    kind: 'mock' as const,
+    started: false,
+    async start() {
+      source.started = true;
+    },
+    async stop(): Promise<Capture> {
+      return {
+        frames: Array.from({ length: frameCount }, (_, i) => ({ uri: `f${i}.jpg`, t_ms: i * 66 })),
+        fps: 15,
+        sourceResolution: [480, 640],
+        ...extra,
+      };
+    },
+  };
+  return source;
+}
+
+function tickingClock() {
+  let t = 1_700_000_000_000;
+  return () => (t += 10);
+}
+
+function setup(result?: RecognitionResult) {
+  const server = fakeServer({ result });
+  const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: server.fetch });
+  const speak = jest.fn(async () => 1_800_000_000_000);
+  return { server, client, speak };
+}
+
+describe('runRecognition', () => {
+  it('captures, sends, speaks exactly speak_text, and reports latency', async () => {
+    const { server, client, speak } = setup();
+    const source = fakeSource(20);
+    const onSending = jest.fn();
+    const onResult = jest.fn();
+
+    const outcome = await runRecognition(
+      { client, source, sessionId: SESSION, speak, now: tickingClock(), newId: () => 'c-1', onSending, onResult },
+      Promise.resolve(), // wearer tapped stop immediately
+    );
+    await outcome.telemetry;
+
+    expect(source.started).toBe(true);
+    expect(onSending).toHaveBeenCalledTimes(1);
+    expect(onResult).toHaveBeenCalledWith(RESULT);
+    expect(speak).toHaveBeenCalledWith('thank you');
+    expect(outcome.result).toEqual(RESULT);
+
+    const [report] = server.latencyReports();
+    expect(report).toEqual(outcome.latency);
+    expect(report).toMatchObject({
+      request_id: 'req-1',
+      client_request_id: 'c-1',
+      session_id: SESSION,
+      source: 'mock',
+      frame_count: 20,
+      payload_bytes: 10000,
+      tts_start_ms_epoch: 1_800_000_000_000,
+    });
+    // Timestamps are in pipeline order.
+    expect(report.capture_start_ms_epoch).toBeLessThan(report.capture_end_ms_epoch);
+    expect(report.capture_end_ms_epoch).toBeLessThan(report.request_sent_ms_epoch);
+    expect(report.request_sent_ms_epoch).toBeLessThan(report.response_received_ms_epoch);
+  });
+
+  it('speaks the server fallback phrase for low confidence, not a guess', async () => {
+    const low: RecognitionResult = {
+      ...RESULT,
+      status: 'low_confidence',
+      speak_text: "Sorry, I didn't catch that.",
+      predictions: [{ ...RESULT.predictions[0], score: 0.31 }],
+    };
+    const { client, speak } = setup(low);
+    const outcome = await runRecognition(
+      { client, source: fakeSource(10), sessionId: SESSION, speak },
+      Promise.resolve(),
+    );
+    expect(speak).toHaveBeenCalledWith("Sorry, I didn't catch that.");
+    expect(describeResult(outcome.result)).toBe('Not confident enough to name a sign. Top guess was 31%.');
+    await outcome.telemetry;
+  });
+
+  it('closes the window on its own after maxWindowMs', async () => {
+    const { client, speak } = setup();
+    const never = new Promise<void>(() => {});
+    const t0 = Date.now();
+    const outcome = await runRecognition(
+      { client, source: fakeSource(10), sessionId: SESSION, speak, maxWindowMs: 50 },
+      never,
+    );
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(45);
+    expect(outcome.latency.capture_end_ms_epoch - outcome.latency.capture_start_ms_epoch).toBeGreaterThanOrEqual(45);
+    await outcome.telemetry;
+  });
+
+  it('omits tts_start when speech never started', async () => {
+    const { client } = setup();
+    const outcome = await runRecognition(
+      { client, source: fakeSource(10), sessionId: SESSION, speak: async () => undefined },
+      Promise.resolve(),
+    );
+    expect(outcome.latency).not.toHaveProperty('tts_start_ms_epoch');
+    await outcome.telemetry;
+  });
+
+  it('refuses to send fewer than 8 frames and still cleans up', async () => {
+    const { server, client, speak } = setup();
+    const cleanup = jest.fn(async () => {});
+    await expect(
+      runRecognition({ client, source: fakeSource(3, { cleanup }), sessionId: SESSION, speak }, Promise.resolve()),
+    ).rejects.toThrow('Only 3 frames were captured');
+    expect(server.calls).toHaveLength(0);
+    expect(cleanup).toHaveBeenCalled();
+  });
+
+  it('does not fail the recognition when telemetry fails', async () => {
+    const { speak } = setup();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const failing = createApiClient({
+      baseUrl: 'http://localhost:4010',
+      fetch: (async (input: Request) =>
+        new URL(input.url).pathname === '/v1/telemetry/latency'
+          ? Promise.reject(new TypeError('offline'))
+          : fakeServer().fetch(input)) as typeof fetch,
+    });
+    const outcome = await runRecognition(
+      { client: failing, source: fakeSource(10), sessionId: SESSION, speak },
+      Promise.resolve(),
+    );
+    await outcome.telemetry;
+    expect(outcome.result.speak_text).toBe('thank you');
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+describe('capFrames', () => {
+  it('keeps at most 90 frames, evenly spaced and in order', () => {
+    const frames = Array.from({ length: 180 }, (_, i) => i);
+    const capped = capFrames(frames);
+    expect(capped).toHaveLength(90);
+    expect(capped[0]).toBe(0);
+    expect(capped[1]).toBe(2);
+    expect(capped[89]).toBe(178);
+  });
+});
