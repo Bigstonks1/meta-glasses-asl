@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: GlassSign Recognition API
-  version: 1.1.0
+  version: 1.1.1
   summary: Contract between the mobile app (Expo/React Native) and the laptop inference server (FastAPI).
   description: |
     This file is the **single source of truth** for the mobile app ↔ server interface.
@@ -51,6 +51,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
+              examples:
+                ok:
+                  value: { status: ok, model_loaded: true, api_version: "1.1.1" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /v1/model:
@@ -64,6 +67,16 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModelInfo" }
+              examples:
+                transformer:
+                  value:
+                    model_id: tfm-aug-v3
+                    architecture: transformer
+                    num_classes: 250
+                    num_frames: 64
+                    keypoint_set: hands_pose_lips
+                    confidence_threshold: 0.55
+                    trained_at: "2026-11-20T18:30:00Z"
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503":
           $ref: "#/components/responses/ModelNotLoaded"
@@ -79,6 +92,13 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Vocabulary" }
+              examples:
+                sample:
+                  value:
+                    glosses:
+                      - { id: 0, gloss: THANKYOU, english: thank you }
+                      - { id: 1, gloss: HELLO, english: hello }
+                      - { id: 2, gloss: PLEASE, english: please }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503":
           $ref: "#/components/responses/ModelNotLoaded"
@@ -109,6 +129,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RecognitionResult" }
+              examples:
+                recognized:
+                  value:
+                    request_id: req_01J9Z6K8Q2
+                    client_request_id: c-42
+                    status: recognized
+                    predictions:
+                      - { gloss_id: 0, gloss: THANKYOU, english: thank you, score: 0.87 }
+                      - { gloss_id: 2, gloss: PLEASE, english: please, score: 0.06 }
+                      - { gloss_id: 1, gloss: HELLO, english: hello, score: 0.03 }
+                    speak_text: thank you
+                    hands_detected_ratio: 0.93
+                    model_id: tfm-aug-v3
+                    timings: { decode_ms: 38.2, landmarks_ms: 412.5, inference_ms: 9.1, total_server_ms: 466.0 }
+                low_confidence:
+                  value:
+                    request_id: req_01J9Z6K8Q3
+                    status: low_confidence
+                    predictions:
+                      - { gloss_id: 1, gloss: HELLO, english: hello, score: 0.31 }
+                      - { gloss_id: 0, gloss: THANKYOU, english: thank you, score: 0.22 }
+                      - { gloss_id: 2, gloss: PLEASE, english: please, score: 0.12 }
+                    speak_text: "Sorry, I didn't catch that."
+                    hands_detected_ratio: 0.81
+                    model_id: tfm-aug-v3
+                    timings: { decode_ms: 35.0, landmarks_ms: 398.7, inference_ms: 8.8, total_server_ms: 447.9 }
+                no_hands:
+                  value:
+                    request_id: req_01J9Z6K8Q4
+                    status: no_hands
+                    predictions: []
+                    speak_text: "Sorry, I didn't catch that."
+                    hands_detected_ratio: 0.05
+                    model_id: tfm-aug-v3
+                    timings: { decode_ms: 33.1, landmarks_ms: 390.2, total_server_ms: 425.6 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
@@ -133,6 +188,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RecognitionResult" }
+              examples:
+                recognized:
+                  value:
+                    request_id: req_01J9Z6K8Q2
+                    client_request_id: c-42
+                    status: recognized
+                    predictions:
+                      - { gloss_id: 0, gloss: THANKYOU, english: thank you, score: 0.87 }
+                      - { gloss_id: 2, gloss: PLEASE, english: please, score: 0.06 }
+                      - { gloss_id: 1, gloss: HELLO, english: hello, score: 0.03 }
+                    speak_text: thank you
+                    hands_detected_ratio: 0.93
+                    model_id: tfm-aug-v3
+                    timings: { inference_ms: 9.1, total_server_ms: 466.0 }
+                low_confidence:
+                  value:
+                    request_id: req_01J9Z6K8Q3
+                    status: low_confidence
+                    predictions:
+                      - { gloss_id: 1, gloss: HELLO, english: hello, score: 0.31 }
+                      - { gloss_id: 0, gloss: THANKYOU, english: thank you, score: 0.22 }
+                      - { gloss_id: 2, gloss: PLEASE, english: please, score: 0.12 }
+                    speak_text: "Sorry, I didn't catch that."
+                    hands_detected_ratio: 0.81
+                    model_id: tfm-aug-v3
+                    timings: { inference_ms: 8.8, total_server_ms: 447.9 }
+                no_hands:
+                  value:
+                    request_id: req_01J9Z6K8Q4
+                    status: no_hands
+                    predictions: []
+                    speak_text: "Sorry, I didn't catch that."
+                    hands_detected_ratio: 0.05
+                    model_id: tfm-aug-v3
+                    timings: { total_server_ms: 425.6 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
@@ -234,7 +324,7 @@ components:
           type: boolean
         api_version:
           type: string
-          examples: ["1.1.0"]
+          examples: ["1.1.1"]
 
     ModelInfo:
       type: object
