@@ -1,0 +1,228 @@
+"""FastAPI app implementing contracts/openapi.yaml.
+
+Env:
+  ASL_MODEL_DIR      model artifact dir (labels.json + config.json). Unset -> 503 model_not_loaded.
+  ASL_API_KEY        if set, every request must send a matching X-API-Key header.
+  ASL_TELEMETRY_LOG  JSONL file for POST /v1/telemetry/latency (default: <repo>/data/telemetry/).
+"""
+
+import json
+import logging
+import os
+import secrets
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartParser
+
+from asl_server import API_VERSION
+from asl_server.artifact import load_artifact
+from asl_server.inference import RecognitionService, StubLandmarkExtractor, load_classifier
+from asl_server.schemas import (
+    ErrorCode,
+    FramesMeta,
+    Health,
+    LandmarksRequest,
+    LatencyReport,
+    ModelInfo,
+    RecognitionResult,
+    Vocabulary,
+)
+
+log = logging.getLogger("asl_server")
+
+MIN_FRAMES = 8
+MAX_FRAMES = 90
+MAX_LANDMARK_FRAMES = 300
+MAX_BODY_BYTES = 32 * 1024 * 1024
+# Starlette spools uploads > spool_max_size to a temp file. Raise it to the body cap so
+# frames are always held in memory (privacy rule: never write raw frames to disk).
+MultiPartParser.spool_max_size = MAX_BODY_BYTES
+
+DEFAULT_TELEMETRY_LOG = Path(__file__).resolve().parents[3] / "data/telemetry/latency.jsonl"
+
+
+class APIError(Exception):
+    def __init__(self, status: int, code: ErrorCode, message: str):
+        self.status, self.code, self.message = status, code, message
+
+
+def _error(request: Request, status: int, code: ErrorCode, message: str) -> JSONResponse:
+    body = {"code": code, "message": message}
+    request_id = getattr(request.state, "request_id", None)
+    if request_id:
+        body["request_id"] = request_id
+    return JSONResponse(body, status_code=status)
+
+
+def _json(model) -> JSONResponse:
+    # Optional fields are omitted rather than sent as null (the contract doesn't allow null).
+    return JSONResponse(model.model_dump(mode="json", exclude_none=True))
+
+
+def _validation_message(errors) -> str:
+    return (
+        "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors)
+        or "invalid request"
+    )
+
+
+def create_app(
+    model_dir: str | None = None,
+    api_key: str | None = None,
+    telemetry_log: str | Path | None = None,
+) -> FastAPI:
+    model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
+    api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
+    telemetry_log = Path(
+        telemetry_log or os.environ.get("ASL_TELEMETRY_LOG") or DEFAULT_TELEMETRY_LOG
+    )
+
+    service: RecognitionService | None = None
+    if model_dir:
+        artifact = load_artifact(model_dir)
+        service = RecognitionService(artifact, load_classifier(artifact), StubLandmarkExtractor())
+        log.info("loaded model %s from %s", artifact.info.model_id, model_dir)
+    else:
+        log.warning("ASL_MODEL_DIR not set: recognition endpoints will return 503")
+
+    app = FastAPI(title="GlassSign Recognition API", version=API_VERSION)
+
+    def require_model() -> RecognitionService:
+        if service is None:
+            raise APIError(503, "model_not_loaded", "No model loaded (set ASL_MODEL_DIR)")
+        return service
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        request.state.request_id = uuid.uuid4().hex
+        if api_key and not secrets.compare_digest(request.headers.get("x-api-key", ""), api_key):
+            # The contract has no 401 response/code yet; see backend/README.md.
+            return _error(request, 401, "bad_request", "Missing or invalid X-API-Key")
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+            return _error(request, 413, "payload_too_large", "Request body too large")
+        return await call_next(request)
+
+    @app.exception_handler(APIError)
+    async def api_error(request: Request, exc: APIError):
+        return _error(request, exc.status, exc.code, exc.message)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        return _error(request, 400, "bad_request", _validation_message(exc.errors()))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        code = "internal" if exc.status_code >= 500 else "bad_request"
+        return _error(request, exc.status_code, code, str(exc.detail))
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception):
+        log.exception("unhandled error")
+        return _error(request, 500, "internal", "Internal server error")
+
+    @app.get("/v1/health", response_model=Health)
+    def get_health():
+        return _json(
+            Health(
+                status="ok" if service else "degraded",
+                model_loaded=service is not None,
+                api_version=API_VERSION,
+            )
+        )
+
+    @app.get("/v1/model", response_model=ModelInfo)
+    def get_model():
+        return _json(require_model().artifact.info)
+
+    @app.get("/v1/vocabulary", response_model=Vocabulary)
+    def get_vocabulary():
+        return _json(Vocabulary(glosses=require_model().artifact.labels))
+
+    @app.post("/v1/recognize/frames", response_model=RecognitionResult)
+    async def recognize_frames(request: Request):
+        svc = require_model()
+        try:
+            form = await request.form(max_files=MAX_FRAMES + 1, max_part_size=MAX_BODY_BYTES)
+        except StarletteHTTPException as e:
+            if "files" in str(e.detail).lower():
+                raise APIError(413, "payload_too_large", f"At most {MAX_FRAMES} frames") from e
+            raise APIError(400, "bad_request", f"Invalid multipart body: {e.detail}") from e
+
+        raw_meta = form.get("meta")
+        if raw_meta is None:
+            raise APIError(400, "bad_request", "Missing 'meta' part")
+        if isinstance(raw_meta, UploadFile):
+            raw_meta = (await raw_meta.read()).decode("utf-8", errors="replace")
+        try:
+            meta = FramesMeta.model_validate(json.loads(raw_meta))
+        except json.JSONDecodeError as e:
+            raise APIError(400, "bad_request", f"meta is not valid JSON: {e}") from e
+        except ValidationError as e:
+            raise APIError(400, "bad_request", "meta." + _validation_message(e.errors())) from e
+
+        parts = form.getlist("frames")
+        if len(parts) > MAX_FRAMES:
+            raise APIError(413, "payload_too_large", f"At most {MAX_FRAMES} frames")
+        if len(parts) < MIN_FRAMES:
+            raise APIError(400, "bad_request", f"Need at least {MIN_FRAMES} frames")
+        if not all(isinstance(p, UploadFile) for p in parts):
+            raise APIError(400, "bad_request", "Each 'frames' part must be a JPEG file")
+        blobs = [await p.read() for p in parts]
+
+        timestamps = meta.frame_timestamps_ms
+        if timestamps is None:
+            timestamps = [round(i * 1000 / meta.fps) for i in range(len(blobs))]
+        elif len(timestamps) != len(blobs):
+            raise APIError(400, "bad_request", "frame_timestamps_ms length != number of frames")
+
+        try:
+            result = svc.recognize_frames(blobs, timestamps, meta.top_k)
+        except ValueError as e:
+            raise APIError(400, "bad_request", str(e)) from e
+        return _finish(request, result, meta.client_request_id)
+
+    @app.post("/v1/recognize/landmarks", response_model=RecognitionResult)
+    def recognize_landmarks(request: Request, body: LandmarksRequest):
+        svc = require_model()
+        if len(body.frames) > MAX_LANDMARK_FRAMES:
+            raise APIError(413, "payload_too_large", f"At most {MAX_LANDMARK_FRAMES} frames")
+        result = svc.recognize_landmarks(body.frames, body.top_k)
+        return _finish(request, result, body.client_request_id)
+
+    @app.post("/v1/telemetry/latency", status_code=204)
+    def report_latency(report: LatencyReport):
+        line = report.model_dump_json(exclude_none=True)
+        log.info("latency %s", line)
+        telemetry_log.parent.mkdir(parents=True, exist_ok=True)
+        with telemetry_log.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        return Response(status_code=204)
+
+    @app.post("/v1/sentence")
+    def compose_sentence():
+        raise APIError(501, "not_implemented", "Sentence composition is a stretch goal")
+
+    def _finish(request: Request, result: RecognitionResult, client_request_id: str | None):
+        result = result.model_copy(
+            update={"request_id": request.state.request_id, "client_request_id": client_request_id}
+        )
+        log.info(
+            "recognize %s status=%s timings=%s",
+            result.request_id,
+            result.status,
+            result.timings.model_dump(exclude_none=True),
+        )
+        return _json(result)
+
+    return app
+
+
+app = create_app()

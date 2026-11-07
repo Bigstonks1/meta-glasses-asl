@@ -1,0 +1,8 @@
+[
+  {"id": 0, "gloss": "HELLO", "english": "hello"},
+  {"id": 1, "gloss": "THANKYOU", "english": "thank you"},
+  {"id": 2, "gloss": "YES", "english": "yes"},
+  {"id": 3, "gloss": "NO", "english": "no"},
+  {"id": 4, "gloss": "PLEASE", "english": "please"},
+  {"id": 5, "gloss": "HELP", "english": "help"}
+]

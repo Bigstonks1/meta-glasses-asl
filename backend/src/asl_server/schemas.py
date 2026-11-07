@@ -1,0 +1,124 @@
+"""Pydantic models mirroring contracts/openapi.yaml (components.schemas). Keep names in sync."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+FrameSource = Literal["glasses", "phone_camera", "mock"]
+ErrorCode = Literal[
+    "bad_request", "payload_too_large", "model_not_loaded", "not_implemented", "internal"
+]
+
+Point3 = Annotated[list[float], Field(min_length=3, max_length=3)]
+Point4 = Annotated[list[float], Field(min_length=4, max_length=4)]
+Hand = Annotated[list[Point3], Field(min_length=21, max_length=21)]
+Face = Annotated[list[Point3], Field(min_length=468, max_length=468)]
+TopK = Annotated[int, Field(ge=1, le=10)]
+Fps = Annotated[float, Field(gt=0, le=60)]
+
+
+class Error(BaseModel):
+    code: ErrorCode
+    message: str
+    request_id: str | None = None
+
+
+class Health(BaseModel):
+    status: Literal["ok", "degraded"]
+    model_loaded: bool
+    api_version: str
+
+
+class ModelInfo(BaseModel):
+    model_id: str
+    architecture: Literal["stgcn", "transformer", "other"]
+    num_classes: int = Field(ge=1)
+    num_frames: int
+    keypoint_set: str
+    confidence_threshold: float = Field(ge=0, le=1)
+    trained_at: datetime | None = None
+
+
+class Gloss(BaseModel):
+    id: int = Field(ge=0)
+    gloss: str
+    english: str
+
+
+class Vocabulary(BaseModel):
+    glosses: list[Gloss]
+
+
+class FramesMeta(BaseModel):
+    session_id: UUID | None = None
+    client_request_id: str | None = None
+    source: FrameSource
+    fps: Fps
+    frame_timestamps_ms: list[Annotated[int, Field(ge=0)]] | None = None
+    source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
+    top_k: TopK = 3
+    store_landmarks: bool = False
+
+
+class LandmarkFrame(BaseModel):
+    t_ms: int = Field(ge=0)
+    pose: Annotated[list[Point4], Field(min_length=33, max_length=33)]
+    left_hand: Hand | None = None
+    right_hand: Hand | None = None
+    face: Face | None = None
+
+
+class LandmarksRequest(BaseModel):
+    session_id: UUID | None = None
+    client_request_id: str | None = None
+    source: FrameSource
+    fps: Fps
+    top_k: TopK = 3
+    # maxItems (300) is checked in the route so it can return 413 instead of 400.
+    frames: list[LandmarkFrame] = Field(min_length=8)
+
+
+class Prediction(BaseModel):
+    gloss_id: int = Field(ge=0)
+    gloss: str
+    english: str
+    score: float = Field(ge=0, le=1)
+
+
+class StageTimings(BaseModel):
+    decode_ms: float | None = None
+    landmarks_ms: float | None = None
+    inference_ms: float | None = None
+    total_server_ms: float
+
+
+class RecognitionResult(BaseModel):
+    request_id: str
+    client_request_id: str | None = None
+    status: Literal["recognized", "low_confidence", "no_hands"]
+    predictions: list[Prediction] = Field(max_length=10)
+    speak_text: str
+    hands_detected_ratio: float | None = Field(default=None, ge=0, le=1)
+    model_id: str
+    timings: StageTimings
+
+
+class LatencyReport(BaseModel):
+    request_id: str
+    client_request_id: str | None = None
+    session_id: UUID | None = None
+    source: FrameSource
+    capture_start_ms_epoch: int
+    capture_end_ms_epoch: int
+    request_sent_ms_epoch: int
+    response_received_ms_epoch: int
+    tts_start_ms_epoch: int | None = None
+    frame_count: int | None = Field(default=None, ge=0)
+    payload_bytes: int | None = Field(default=None, ge=0)
+    network: Literal["wifi", "hotspot", "tunnel", "unknown"] | None = None
+
+
+class SentenceRequest(BaseModel):
+    glosses: list[str] = Field(min_length=1, max_length=20)

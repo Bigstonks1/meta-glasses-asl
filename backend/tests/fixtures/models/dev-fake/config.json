@@ -1,0 +1,9 @@
+{
+  "model_id": "dev-fake",
+  "architecture": "other",
+  "num_frames": 32,
+  "keypoint_set": "hands_pose_lips",
+  "normalization": "none",
+  "confidence_threshold": 0.5,
+  "trained_at": "2026-11-07T00:00:00Z"
+}
