@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "GlassSign API (local stub)",
-    "description": "Requests and tests for contracts/openapi.yaml v1.1.0 against the local FastAPI server.\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.\n\nThe 'Bad API key (401)' request is skipped unless the environment's `apiKey` is set; start the server with the same `ASL_API_KEY` to exercise it.",
+    "description": "Requests and tests for contracts/openapi.yaml v1.1.1 against the local FastAPI server.\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.\n\nThe 'Bad API key (401)' request is skipped unless the environment's `apiKey` is set; start the server with the same `ASL_API_KEY` to exercise it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -37,7 +37,7 @@
               "const b = pm.response.json();",
               "pm.test(\"status enum\", () => pm.expect(b.status).to.be.oneOf([\"ok\", \"degraded\"]));",
               "pm.test(\"model_loaded is boolean\", () => pm.expect(b.model_loaded).to.be.a(\"boolean\"));",
-              "pm.test(\"api_version is 1.1.0\", () => pm.expect(b.api_version).to.eql(\"1.1.0\"));"
+              "pm.test(\"api_version is 1.1.1\", () => pm.expect(b.api_version).to.eql(\"1.1.1\"));"
             ]
           }
         }
