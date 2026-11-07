@@ -16,7 +16,8 @@ make_worktree() {
   local suffix="$1" branch="$2"
   local path="$parent/$repo_name-$suffix"
 
-  if git worktree list --porcelain | grep -qx "worktree $(cd "$parent" && pwd)/$repo_name-$suffix"; then
+  # Match on the path suffix: Git for Windows prints C:/... while bash uses /c/...
+  if git worktree list --porcelain | grep -q "^worktree .*/$repo_name-$suffix\$"; then
     echo "exists: $path ($branch)"
     return
   fi
