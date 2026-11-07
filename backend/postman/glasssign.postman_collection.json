@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "GlassSign API (local stub)",
-    "description": "Requests and tests for contracts/openapi.yaml v1.0.0 against the local FastAPI server.\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.",
+    "description": "Requests and tests for contracts/openapi.yaml v1.1.0 against the local FastAPI server.\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.\n\nThe 'Bad API key (401)' request is skipped unless the environment's `apiKey` is set; start the server with the same `ASL_API_KEY` to exercise it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -37,7 +37,7 @@
               "const b = pm.response.json();",
               "pm.test(\"status enum\", () => pm.expect(b.status).to.be.oneOf([\"ok\", \"degraded\"]));",
               "pm.test(\"model_loaded is boolean\", () => pm.expect(b.model_loaded).to.be.a(\"boolean\"));",
-              "pm.test(\"api_version is 1.0.0\", () => pm.expect(b.api_version).to.eql(\"1.0.0\"));"
+              "pm.test(\"api_version is 1.1.0\", () => pm.expect(b.api_version).to.eql(\"1.1.0\"));"
             ]
           }
         }
@@ -338,7 +338,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"unauthorized\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
               "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
               "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
             ]
@@ -397,7 +397,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"unauthorized\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
               "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
               "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
             ]
@@ -547,7 +547,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"unauthorized\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
               "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
               "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
             ]
@@ -629,7 +629,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
-              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"unauthorized\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
               "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
               "pm.test(\"code is bad_request\", () => pm.expect(pm.response.json().code).to.eql(\"bad_request\"));"
             ]
@@ -671,7 +671,7 @@
             "type": "text/javascript",
             "exec": [
               "pm.test(\"status is 501\", () => pm.response.to.have.status(501));",
-              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"unauthorized\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
               "pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
               "pm.test(\"code is not_implemented\", () => pm.expect(pm.response.json().code).to.eql(\"not_implemented\"));"
             ]
@@ -700,6 +700,50 @@
               "language": "json"
             }
           }
+        }
+      }
+    },
+    {
+      "name": "Bad API key (401)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (!pm.environment.get(\"apiKey\")) {",
+              "  pm.test.skip(\"401 unauthorized (set apiKey + ASL_API_KEY to run)\", () => {});",
+              "} else {",
+              "  pm.test(\"status is 401\", () => pm.response.to.have.status(401));",
+              "  const errorSchema = {\"type\": \"object\", \"required\": [\"code\", \"message\"], \"properties\": {\"code\": {\"enum\": [\"bad_request\", \"unauthorized\", \"payload_too_large\", \"model_not_loaded\", \"not_implemented\", \"internal\"]}, \"message\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}}};",
+              "  pm.test(\"body is a contract Error\", () => pm.response.to.have.jsonSchema(errorSchema));",
+              "  pm.test(\"code is unauthorized\", () => pm.expect(pm.response.json().code).to.eql(\"unauthorized\"));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "wrong-{{apiKey}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/v1/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "health"
+          ]
+        },
+        "description": "Sends a wrong X-API-Key. Only meaningful when the server runs with ASL_API_KEY (and the environment's apiKey matches it); skipped otherwise.",
+        "auth": {
+          "type": "noauth"
         }
       }
     }
