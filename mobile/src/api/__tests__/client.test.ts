@@ -1,6 +1,6 @@
 import { fakeServer, RESULT } from '../../test/fakeServer';
 import { appendJpeg } from '../appendJpeg';
-import { createApiClient, getHealth, recognizeFrames, reportLatency } from '../client';
+import { ApiError, createApiClient, getHealth, recognizeFrames, reportLatency } from '../client';
 
 jest.mock('../appendJpeg', () => ({
   appendJpeg: jest.fn(async () => 1000),
@@ -34,6 +34,14 @@ describe('api client', () => {
     const server = fakeServer({ healthStatus: 503 });
     const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: server.fetch });
     await expect(getHealth(client)).rejects.toThrow('boom (HTTP 503)');
+  });
+
+  it('maps 401 to a clear API key message with the status attached', async () => {
+    const server = fakeServer({ healthStatus: 401 });
+    const client = createApiClient({ baseUrl: 'http://localhost:4010', apiKey: 'wrong', fetch: server.fetch });
+    const error = await getHealth(client).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 401, message: expect.stringContaining('Check the API key in Settings') });
   });
 
   it('posts frames as multipart with a JSON meta part and one part per frame', async () => {

@@ -32,7 +32,7 @@ export function fakeServer(opts: { result?: RecognitionResult; healthStatus?: nu
 
     if (path === '/v1/health') {
       return opts.healthStatus
-        ? json(opts.healthStatus, { code: 'internal', message: 'boom' })
+        ? json(opts.healthStatus, { code: opts.healthStatus === 401 ? 'unauthorized' : 'internal', message: 'boom' })
         : json(200, { status: 'ok', model_loaded: true, api_version: '1.0.0' });
     }
     if (path === '/v1/recognize/frames') return json(200, opts.result ?? RESULT);

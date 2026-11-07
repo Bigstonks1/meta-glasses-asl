@@ -54,7 +54,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           style={[styles.input, error && styles.inputError]}
         />
         <Text style={error ? styles.error : styles.hint} testID="server-url-hint">
-          {error ?? "Your laptop's address on the same Wi-Fi, for example http://192.168.1.20:8000"}
+          {error ?? "Your laptop's address on the same Wi-Fi, for example http://192.168.1.20:8001"}
         </Text>
       </View>
 

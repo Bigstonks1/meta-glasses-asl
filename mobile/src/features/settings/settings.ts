@@ -36,6 +36,6 @@ export async function saveSettings(settings: Settings): Promise<void> {
 /** Returns an error message, or null if the URL is usable. */
 export function validateServerUrl(url: string): string | null {
   const trimmed = url.trim();
-  if (!/^https?:\/\/[^\s/]+/i.test(trimmed)) return 'Enter a full address, like http://192.168.1.20:8000';
+  if (!/^https?:\/\/[^\s/]+/i.test(trimmed)) return 'Enter a full address, like http://192.168.1.20:8001';
   return null;
 }

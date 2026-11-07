@@ -139,7 +139,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "bad_request" | "payload_too_large" | "model_not_loaded" | "not_implemented" | "internal";
+            code: "bad_request" | "unauthorized" | "payload_too_large" | "model_not_loaded" | "not_implemented" | "internal";
             message: string;
             request_id?: string;
         };
@@ -147,7 +147,7 @@ export interface components {
             /** @enum {string} */
             status: "ok" | "degraded";
             model_loaded: boolean;
-            /** @example 1.0.0 */
+            /** @example 1.1.0 */
             api_version: string;
         };
         ModelInfo: {
@@ -323,6 +323,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Missing or invalid `X-API-Key` (only when the server sets `ASL_API_KEY`; then required on every endpoint) */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Too many frames or the request body is too large */
         PayloadTooLarge: {
             headers: {
@@ -376,6 +385,7 @@ export interface operations {
                     "application/json": components["schemas"]["Health"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
         };
     };
     getModel: {
@@ -396,6 +406,7 @@ export interface operations {
                     "application/json": components["schemas"]["ModelInfo"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
             503: components["responses"]["ModelNotLoaded"];
         };
     };
@@ -417,6 +428,7 @@ export interface operations {
                     "application/json": components["schemas"]["Vocabulary"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
             503: components["responses"]["ModelNotLoaded"];
         };
     };
@@ -443,6 +455,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             413: components["responses"]["PayloadTooLarge"];
             503: components["responses"]["ModelNotLoaded"];
         };
@@ -470,6 +483,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             413: components["responses"]["PayloadTooLarge"];
             503: components["responses"]["ModelNotLoaded"];
         };
@@ -495,6 +509,7 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     composeSentence: {
@@ -520,6 +535,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             501: components["responses"]["NotImplemented"];
         };
     };

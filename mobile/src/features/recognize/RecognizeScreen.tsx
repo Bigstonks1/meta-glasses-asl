@@ -26,6 +26,7 @@ const HEALTH_DOT: Record<HealthState, string> = {
   checking: color.muted,
   ready: color.ok,
   no_model: color.caution,
+  unauthorized: color.danger,
   offline: color.danger,
 };
 

@@ -21,8 +21,19 @@ export function createApiClient(opts: { baseUrl: string; apiKey?: string; fetch?
   });
 }
 
+/** An HTTP error from the server; `status` lets the UI react to 401 etc. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Turns an openapi-fetch error body (or a thrown error) into one readable line. */
 export function describeError(error: unknown, status?: number): string {
+  if (status === 401) return 'The server rejected the API key. Check the API key in Settings.';
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
     return status ? `${error.message} (HTTP ${status})` : error.message;
   }
@@ -49,7 +60,7 @@ async function withTimeout<T>(ms: number, fn: (signal: AbortSignal) => Promise<T
 
 export async function getHealth(client: ApiClient, timeoutMs = 4000): Promise<Health> {
   const { data, error, response } = await withTimeout(timeoutMs, (signal) => client.GET('/v1/health', { signal }));
-  if (!data) throw new Error(describeError(error, response.status));
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
   return data;
 }
 
@@ -77,7 +88,7 @@ export async function recognizeFrames(
       signal,
     }),
   );
-  if (!data) throw new Error(describeError(error, response.status));
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
   return { result: data, payloadBytes };
 }
 
@@ -85,5 +96,5 @@ export async function reportLatency(client: ApiClient, report: LatencyReport): P
   const { error, response } = await withTimeout(5000, (signal) =>
     client.POST('/v1/telemetry/latency', { body: report, signal }),
   );
-  if (!response.ok) throw new Error(describeError(error, response.status));
+  if (!response.ok) throw new ApiError(describeError(error, response.status), response.status);
 }
