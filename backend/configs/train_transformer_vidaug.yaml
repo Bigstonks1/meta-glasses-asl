@@ -1,0 +1,50 @@
+# E3: the transformer with landmark-level augmentation (as train_transformer_aug.yaml) PLUS
+# video-level augmentation: each training clip is, with probability p, replaced by one of its
+# degraded versions (PRD §8.3) that exist. Only the TRAIN split's degraded landmarks are used;
+# create them first (~1 re-extraction of the train split per listed condition):
+#   uv run python -m asl_ml.degrade --vocab configs/vocab_250.json --split train \
+#       --condition glasses_like --condition res360 --condition crf36 \
+#       --condition view_mild --condition motion_mild
+# Memory: ~32 KB per clip per condition (float16) on top of the clean set.
+# Validation (checkpoint selection) stays on clean val clips.
+model_id: transformer-hpl-vidaug-v1
+architecture: transformer
+keypoint_set: hands_pose_lips
+normalization: shoulder
+num_frames: 64
+confidence_threshold: 0.5
+seed: 0
+data:
+  vocab: vocab_250.json
+  splits_dir: asl_citizen/splits
+  landmarks_dir: landmarks/asl_citizen/clean
+model:
+  d_model: 256
+  layers: 4
+  heads: 4
+  ff: 1024
+  dropout: 0.1
+train:
+  epochs: 100
+  batch_size: 64
+  lr: 5.0e-4
+  weight_decay: 0.05
+  label_smoothing: 0.1
+  amp: true
+  num_workers: 0
+augment:
+  rotation_deg: 15
+  scale: 0.15
+  shear: 0.15
+  jitter: 0.01
+  speed: [0.75, 1.25]
+  frame_drop: 0.1
+  hand_dropout: 0.1
+augment_video:
+  p: 0.5
+  landmarks_dirs:  # relative to the data root
+    - landmarks/asl_citizen/glasses_like
+    - landmarks/asl_citizen/res360
+    - landmarks/asl_citizen/crf36
+    - landmarks/asl_citizen/view_mild
+    - landmarks/asl_citizen/motion_mild

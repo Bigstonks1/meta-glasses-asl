@@ -59,6 +59,9 @@ uv run python -m asl_ml.extract --vocab configs/vocab_250.json --workers 8
 uv run python -m asl_ml.train --config configs/train_stgcn.yaml
 uv run python -m asl_ml.train --config configs/train_transformer.yaml
 uv run python -m asl_ml.train --config configs/train_transformer_aug.yaml
+# E3 video-level: also trains on degraded TRAIN-split landmarks (see the config header for the
+# asl_ml.degrade --split train command that creates them)
+uv run python -m asl_ml.train --config configs/train_transformer_vidaug.yaml
 # 4. Evaluate on the test signers; pick tau on val for 90% precision and store it in config.json.
 uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl-v1 \
     --condition clean=landmarks/asl_citizen/clean --select-threshold 0.90 --write-threshold
