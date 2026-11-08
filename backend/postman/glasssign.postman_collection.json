@@ -37,14 +37,20 @@
               "const b = pm.response.json();",
               "pm.test(\"status enum\", () => pm.expect(b.status).to.be.oneOf([\"ok\", \"degraded\"]));",
               "pm.test(\"model_loaded is boolean\", () => pm.expect(b.model_loaded).to.be.a(\"boolean\"));",
-              "pm.test(\"api_version is 1.1.1\", () => pm.expect(b.api_version).to.eql(\"1.1.1\"));"
+              "pm.test(\"api_version is 1.1.1\", () => pm.expect(b.api_version).to.eql(\"1.1.1\"));",
+              "pm.test(\"CORS allows the Expo web origin\", () => pm.expect(pm.response.headers.get(\"Access-Control-Allow-Origin\")).to.eql(pm.collectionVariables.get(\"webOrigin\")));"
             ]
           }
         }
       ],
       "request": {
         "method": "GET",
-        "header": [],
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{webOrigin}}"
+          }
+        ],
         "url": {
           "raw": "{{baseUrl}}/v1/health",
           "host": [
@@ -714,6 +720,57 @@
       }
     },
     {
+      "name": "CORS preflight (Expo web)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const origin = pm.collectionVariables.get(\"webOrigin\");",
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"allows the origin\", () => pm.expect(pm.response.headers.get(\"Access-Control-Allow-Origin\")).to.eql(origin));",
+              "pm.test(\"allows POST\", () => pm.expect(pm.response.headers.get(\"Access-Control-Allow-Methods\")).to.include(\"POST\"));",
+              "pm.test(\"allows X-API-Key\", () => pm.expect(pm.response.headers.get(\"Access-Control-Allow-Headers\").toLowerCase()).to.include(\"x-api-key\"));",
+              "pm.test(\"no credentials\", () => pm.expect(pm.response.headers.has(\"Access-Control-Allow-Credentials\")).to.be.false);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "OPTIONS",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{webOrigin}}"
+          },
+          {
+            "key": "Access-Control-Request-Method",
+            "value": "POST"
+          },
+          {
+            "key": "Access-Control-Request-Headers",
+            "value": "content-type,x-api-key"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/v1/recognize/frames",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "recognize",
+            "frames"
+          ]
+        },
+        "description": "Browser preflight from the Expo web dev server (ASL_CORS_ORIGINS). Sent without X-API-Key, as browsers do: it must succeed even when ASL_API_KEY is set.",
+        "auth": {
+          "type": "noauth"
+        }
+      }
+    },
+    {
       "name": "Bad API key (401)",
       "event": [
         {
@@ -770,6 +827,10 @@
     {
       "key": "lastRequestId",
       "value": ""
+    },
+    {
+      "key": "webOrigin",
+      "value": "http://localhost:8091"
     }
   ]
 }

@@ -151,6 +151,8 @@ serves. All test data is synthetic and generated at test time; no weights are co
 
 `postman/glasssign.postman_collection.json` (one request per endpoint plus negative cases, with `pm.test`
 assertions) and `postman/local.postman_environment.json` (`baseUrl`, optional secret `apiKey`).
+Health and `CORS preflight (Expo web)` check the CORS headers for `webOrigin` (collection
+variable, default `http://localhost:8091`); the preflight is sent without a key, as browsers do.
 Frame requests upload synthetic solid-color JPEGs from `postman/frames/`. They work with any
 artifact and either extractor (with real MediaPipe the solid-color frames return `no_hands`).
 
