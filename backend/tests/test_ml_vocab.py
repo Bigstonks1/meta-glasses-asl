@@ -2,9 +2,14 @@
 
 import csv
 import json
+import os
+import subprocess
+import sys
 from collections import Counter
 
-from asl_ml.vocab import base_gloss, build_vocab, main
+import pytest
+
+from asl_ml.vocab import DEFAULT_MANUAL, base_gloss, build_vocab, main
 
 
 def test_base_gloss():
@@ -61,6 +66,8 @@ def test_cli_writes_vocab_and_review(tmp_path):
         with open(splits / f"{name}.csv", "w", newline="") as f:
             csv.writer(f).writerows([["Participant ID", "Video file", "Gloss"], *rows])
     out = tmp_path / "vocab.json"
+    empty_manual = tmp_path / "manual.json"
+    empty_manual.write_text("{}")
     main(
         [
             "--kaggle-map",
@@ -73,9 +80,60 @@ def test_cli_writes_vocab_and_review(tmp_path):
             "3",
             "--out",
             str(out),
+            "--manual-matches",
+            str(empty_manual),
         ]
     )
     doc = json.loads(out.read_text(encoding="utf-8"))
     assert [g["gloss"] for g in doc["glosses"]] == ["APPLE", "DOG", "SAIL1"]
     review = list(csv.DictReader(open(tmp_path / "vocab_review.csv", encoding="utf-8")))
     assert [(r["kaggle_sign"], r["match"]) for r in review] == [("sail", "variant")]
+
+
+def test_manual_matches_fill_unmatched_signs_and_reduce_topups():
+    kaggle = ["apple", "dad", "police", "zebra"]
+    asl = Counter({"APPLE": 5, "FATHER": 4, "POLICEMAN1": 3, "POLICEMAN2": 1, "DOG": 9, "CAT": 7})
+    auto, _ = build_vocab(kaggle, Counter(), asl, size=4)
+    assert sum(e["source"] == "asl_citizen_topup" for e in auto) == 3
+    manual = {"dad": "FATHER", "police": "POLICEMAN1", "apple": "CAT"}  # apple auto-matches
+    entries, _ = build_vocab(kaggle, Counter(), asl, size=4, manual=manual)
+    by_gloss = {e["gloss"]: e for e in entries}
+    assert by_gloss["FATHER"] | {"id": 0} == {
+        "id": 0,
+        "gloss": "FATHER",
+        "english": "dad",
+        "source": "kaggle+asl_citizen",
+        "kaggle_sign": "dad",
+        "match": "manual",
+        "asl_citizen_glosses": ["FATHER"],
+    }
+    assert by_gloss["POLICEMAN1"]["match"] == "manual"
+    assert by_gloss["APPLE"]["match"] == "exact" and "CAT" not in by_gloss
+    # two manual matches -> two fewer top-ups; never a second POLICEMAN variant
+    assert [e["gloss"] for e in entries if e["source"] == "asl_citizen_topup"] == ["DOG"]
+
+
+def test_manual_matches_reject_unknown_sign_gloss_and_duplicates():
+    kaggle, asl = ["dad", "mom"], Counter({"FATHER": 2, "MOTHER": 1})
+    with pytest.raises(ValueError, match="Kaggle sign"):
+        build_vocab(kaggle, Counter(), asl, manual={"grandpa": "FATHER"})
+    with pytest.raises(ValueError, match="ASL Citizen gloss"):
+        build_vocab(kaggle, Counter(), asl, manual={"dad": "PAPA"})
+    with pytest.raises(ValueError, match="more than one"):
+        build_vocab(kaggle, Counter(), asl, manual={"dad": "FATHER", "mom": "FATHER"})
+
+
+def test_shipped_manual_matches_file():
+    manual = json.loads(DEFAULT_MANUAL.read_text(encoding="utf-8"))
+    assert len(manual) == 13 and manual["dad"] == "FATHER"
+    assert len(set(manual.values())) == len(manual)
+
+
+def test_help_is_ascii_safe_on_cp1252_console():
+    r = subprocess.run(
+        [sys.executable, "-m", "asl_ml.vocab", "--help"],
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+    )
+    assert r.returncode == 0, r.stderr.decode(errors="replace")
+    assert b"--manual-matches" in r.stdout
