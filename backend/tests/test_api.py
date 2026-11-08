@@ -138,6 +138,28 @@ def test_telemetry_appends_jsonl(client, telemetry_log):
     assert json.loads(telemetry_log.read_text().strip()) == report
 
 
+def test_server_timings_logged_per_request(client, telemetry_log):
+    r = post_frames(client, client_request_id="c-1")
+    assert r.status_code == 200
+    log = telemetry_log.parent / "server_timings.jsonl"
+    rec = json.loads(log.read_text().strip().splitlines()[-1])
+    assert rec["request_id"] == r.json()["request_id"] and rec["client_request_id"] == "c-1"
+    assert rec["path"] == "/v1/recognize/frames" and rec["status"] == r.json()["status"]
+    assert rec["total_server_ms"] == r.json()["timings"]["total_server_ms"]
+    assert set(rec) <= {
+        "request_id",
+        "client_request_id",
+        "ts_ms_epoch",
+        "path",
+        "status",
+        "model_id",
+        "decode_ms",
+        "landmarks_ms",
+        "inference_ms",
+        "total_server_ms",
+    }  # timings only: never frames or landmarks
+
+
 def test_sentence_is_501(client):
     r = client.post("/v1/sentence", json={"glosses": ["ME"]})
     assert r.status_code == 501 and r.json()["code"] == "not_implemented"

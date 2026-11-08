@@ -23,6 +23,7 @@ ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app 
 | `ASL_LANDMARKS` | `holistic` (default, real MediaPipe) or `stub` (fast fake: non-black frames "have hands"). |
 | `ASL_API_KEY` | If set, every request needs a matching `X-API-Key` header (else 401 `unauthorized`). |
 | `ASL_TELEMETRY_LOG` | JSONL file for `POST /v1/telemetry/latency`. Default: `<repo>/data/telemetry/latency.jsonl` (gitignored). |
+| `ASL_SERVER_TIMINGS_LOG` | JSONL of per-request server stage timings keyed by `request_id` (no frames or landmarks). Default: `server_timings.jsonl` next to the telemetry log. |
 | `ASL_CORS_ORIGINS` | Comma-separated browser origins allowed by CORS (no credentials). Default: Expo web dev, `http://localhost:8091,http://127.0.0.1:8091`. `*` allows any origin; empty disables CORS. Preflights are answered before the API-key check. |
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
@@ -32,6 +33,17 @@ feeding a blank frame before each clip to drop tracking state (`asl_ml.holistic.
 requests are serialized on it. On the dev laptop (CPU, 30 frames of 640x480) this cut
 `landmarks_ms` from ~1045 ms to ~780 ms per request, and the first request no longer pays the
 ~1.3 s model load. The batch extractor still uses a fresh graph per clip (the reference).
+
+## Latency report (PRD §10.1, O3)
+
+After live trials (the app posts telemetry after every recognition):
+
+```bash
+uv run python -m asl_server.latency --source glasses --out ../artifacts/latency.md
+```
+
+It joins the telemetry with the server timings on `request_id` and prints median/p90 of
+`tts_start - capture_end` plus each client and server stage (network = round trip - server total).
 
 ## ML pipeline (once the data is downloaded)
 

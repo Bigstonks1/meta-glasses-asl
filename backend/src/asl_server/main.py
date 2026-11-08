@@ -6,6 +6,9 @@ Env:
   ASL_LANDMARKS      landmark extractor for /v1/recognize/frames: holistic (default) | stub.
   ASL_API_KEY        if set, every request must send a matching X-API-Key header.
   ASL_TELEMETRY_LOG  JSONL file for POST /v1/telemetry/latency (default: <repo>/data/telemetry/).
+  ASL_SERVER_TIMINGS_LOG  JSONL of per-request server stage timings, keyed by request_id
+                     (default: server_timings.jsonl next to the telemetry log). No frames or
+                     landmarks. Joined with the telemetry by `python -m asl_server.latency`.
   ASL_CORS_ORIGINS   comma-separated browser origins allowed by CORS (default: Expo web dev on
                      localhost/127.0.0.1:8091). "*" allows any origin; empty disables CORS.
 """
@@ -14,6 +17,8 @@ import json
 import logging
 import os
 import secrets
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -87,6 +92,7 @@ def create_app(
     telemetry_log: str | Path | None = None,
     landmarks: str | None = None,
     cors_origins: str | None = None,
+    timings_log: str | Path | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
@@ -96,6 +102,12 @@ def create_app(
     telemetry_log = Path(
         telemetry_log or os.environ.get("ASL_TELEMETRY_LOG") or DEFAULT_TELEMETRY_LOG
     )
+    timings_log = Path(
+        timings_log
+        or os.environ.get("ASL_SERVER_TIMINGS_LOG")
+        or telemetry_log.parent / "server_timings.jsonl"
+    )
+    timings_lock = threading.Lock()
     if cors_origins is None:
         cors_origins = os.environ.get("ASL_CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
     origins = [o.strip() for o in cors_origins.split(",") if o.strip()]
@@ -242,6 +254,19 @@ def create_app(
         result = result.model_copy(
             update={"request_id": request.state.request_id, "client_request_id": client_request_id}
         )
+        record = {
+            "request_id": result.request_id,
+            "client_request_id": client_request_id,
+            "ts_ms_epoch": round(time.time() * 1000),
+            "path": request.url.path,
+            "status": result.status,
+            "model_id": result.model_id,
+            **result.timings.model_dump(exclude_none=True),
+        }
+        with timings_lock:
+            timings_log.parent.mkdir(parents=True, exist_ok=True)
+            with timings_log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
         log.info(
             "recognize %s status=%s timings=%s",
             result.request_id,
