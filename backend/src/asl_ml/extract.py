@@ -6,6 +6,7 @@
 
 Resumable: clips whose .npz already exists are skipped, and files are written atomically.
 Failures are listed in <out>/extract_failures.csv and retried on the next run.
+asl_ml.degrade reuses this batch machinery with a per-clip video degradation.
 """
 
 import argparse
@@ -40,14 +41,18 @@ def read_video_rgb(path: Path):
     return frames, fps
 
 
-def extract_one(args: tuple[Path, Path]) -> tuple[str, str | None]:
-    video, out = args
+def extract_one(args: tuple) -> tuple[str, str | None]:
+    """(video, out[, transform]). transform(frames, fps, clip_id) -> (frames, fps) is applied to
+    the decoded clip before landmark extraction (asl_ml.degrade); it must be picklable."""
+    video, out, *rest = args
     from asl_ml import holistic
 
     try:
         frames, fps = read_video_rgb(video)
         if not frames:
             raise ValueError("no frames decoded")
+        if rest:
+            frames, fps = rest[0](frames, fps, video.stem)
         lm = holistic.extract(frames, [round(i * 1000 / fps) for i in range(len(frames))])
         save_npz(out, lm, fps)
         return video.name, None
@@ -55,19 +60,50 @@ def extract_one(args: tuple[Path, Path]) -> tuple[str, str | None]:
         return video.name, f"{type(e).__name__}: {e}"
 
 
-def plan(videos_dir: Path, out_dir: Path, vocab: Path | None, splits_dir: Path | None):
+def select_videos(
+    videos_dir: Path,
+    vocab: Path | None,
+    splits_dir: Path | None,
+    splits: list[str] | None = None,
+) -> list[Path]:
+    """Videos in videos_dir; with a vocab, only clips of those glosses listed in the split CSVs
+    (all CSVs in splits_dir, or only the named splits, e.g. ["test"])."""
     videos = sorted(p for p in videos_dir.iterdir() if p.suffix.lower() in VIDEO_EXTS)
     if vocab is not None:
         g2l = gloss_to_label(load_vocab(vocab))
-        wanted = {
-            c.stem
-            for f in sorted(splits_dir.glob("*.csv"))
-            for c in read_split(f)
-            if c.gloss in g2l
-        }
+        csvs = (
+            [splits_dir / f"{s}.csv" for s in splits]
+            if splits
+            else sorted(splits_dir.glob("*.csv"))
+        )
+        wanted = {c.stem for f in csvs for c in read_split(f) if c.gloss in g2l}
         videos = [v for v in videos if v.stem in wanted]
-    todo = [(v, out_dir / f"{v.stem}.npz") for v in videos]
+    return videos
+
+
+def plan(videos_dir: Path, out_dir: Path, vocab: Path | None, splits_dir: Path | None):
+    todo = [(v, out_dir / f"{v.stem}.npz") for v in select_videos(videos_dir, vocab, splits_dir)]
     return [(v, o) for v, o in todo if not o.exists()], len(todo)
+
+
+def run_batch(todo: list[tuple], workers: int, failures_csv: Path) -> int:
+    """Run extract_one over todo in a process pool; returns the number of failures."""
+    failures, t0 = [], time.time()
+    # spawn: same behavior on Windows and Linux, and no forked MediaPipe/OpenCV state.
+    with get_context("spawn").Pool(workers) as pool:
+        for i, (name, err) in enumerate(pool.imap_unordered(extract_one, todo), 1):
+            if err:
+                failures.append((name, err))
+                print(f"FAILED {name}: {err}", file=sys.stderr, flush=True)
+            if i % 50 == 0 or i == len(todo):
+                rate = i / (time.time() - t0)
+                print(f"{i}/{len(todo)} ({rate:.1f} clips/s)", flush=True)
+    if failures:
+        failures_csv.parent.mkdir(parents=True, exist_ok=True)
+        with open(failures_csv, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows([("video", "error"), *failures])
+    print(f"done: {len(todo) - len(failures)} ok, {len(failures)} failed")
+    return len(failures)
 
 
 def main(argv=None) -> None:
@@ -95,21 +131,7 @@ def main(argv=None) -> None:
         flush=True,
     )
     a.out.mkdir(parents=True, exist_ok=True)
-    failures, t0 = [], time.time()
-    # spawn: same behavior on Windows and Linux, and no forked MediaPipe/OpenCV state.
-    with get_context("spawn").Pool(a.workers) as pool:
-        for i, (name, err) in enumerate(pool.imap_unordered(extract_one, todo), 1):
-            if err:
-                failures.append((name, err))
-                print(f"FAILED {name}: {err}", file=sys.stderr, flush=True)
-            if i % 50 == 0 or i == len(todo):
-                rate = i / (time.time() - t0)
-                print(f"{i}/{len(todo)} ({rate:.1f} clips/s)", flush=True)
-    if failures:
-        with open(a.out / "extract_failures.csv", "w", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerows([("video", "error"), *failures])
-    print(f"done: {len(todo) - len(failures)} ok, {len(failures)} failed")
-    if failures:
+    if run_batch(todo, a.workers, a.out / "extract_failures.csv"):
         raise SystemExit(1)
 
 

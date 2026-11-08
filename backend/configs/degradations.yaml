@@ -1,0 +1,46 @@
+# Simulated glasses-domain degradations (PRD §8.3), used by asl_ml.degrade.
+# Each condition writes landmarks to landmarks/asl_citizen/<name>/. "clean" (no degradation) is the
+# plain asl_ml.extract output. Ops run in this order: fps -> viewpoint + motion -> resolution -> crf.
+#
+#   resolution  target short side in px (720 = 720p). Downscale only (INTER_AREA).
+#   fps         target frame rate; frames are subsampled (no-op if the source is slower).
+#   crf         H.264 (libx264, preset medium, yuv420p) encode/decode round trip at this CRF.
+#   viewpoint   one perspective warp per clip, mimicking an observer at eye height looking
+#               slightly down at the signer (the signer's lower body is farther away, so the
+#               bottom of the frame shrinks), plus a random zoom and off-center shift:
+#                 pitch_deg [lo, hi]  tilt of the signer plane away from the camera at the bottom
+#                 scale [lo, hi]      zoom (< 1: signer smaller, as with a wide-angle camera)
+#                 shift               max offset of the signer, as a fraction of width/height
+#   motion      per-frame head-motion jitter: smooth random rotation + translation.
+#                 rotation_deg        std of the rotation (degrees)
+#                 shift               std of the translation (fraction of width/height)
+#                 smooth_s            Gaussian smoothing of the random walk (seconds)
+# Random parameters are drawn per clip from a seed derived from (seed, condition, clip id), so a
+# run is reproducible and resumable.
+seed: 0
+conditions:
+  res720: {resolution: 720}
+  res480: {resolution: 480}
+  res360: {resolution: 360}
+  crf23: {crf: 23}
+  crf30: {crf: 30}
+  crf36: {crf: 36}
+  crf42: {crf: 42}
+  fps15: {fps: 15}
+  fps10: {fps: 10}
+  view_mild:
+    viewpoint: {pitch_deg: [5, 15], scale: [0.85, 1.0], shift: 0.08}
+  view_strong:
+    viewpoint: {pitch_deg: [15, 30], scale: [0.65, 0.85], shift: 0.15}
+  motion_mild:
+    motion: {rotation_deg: 1.5, shift: 0.015, smooth_s: 0.3}
+  motion_strong:
+    motion: {rotation_deg: 4.0, shift: 0.04, smooth_s: 0.3}
+  # Combined preset. PLACEHOLDER values until calibrated against real DAT stream stats (frame size,
+  # fps and bitrate logged by the app). 360 / 15 fps match what the app uploads (<= 640 px, ~15 fps).
+  glasses_like:
+    resolution: 360
+    fps: 15
+    crf: 30
+    viewpoint: {pitch_deg: [5, 20], scale: [0.7, 0.95], shift: 0.1}
+    motion: {rotation_deg: 2.0, shift: 0.02, smooth_s: 0.3}
