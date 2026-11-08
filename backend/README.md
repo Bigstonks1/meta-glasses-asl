@@ -84,6 +84,18 @@ level, or the glasses set with its own labels CSV) and writes
 `artifacts/eval/<model_id>/results.{md,csv}`: top-1/top-5 with 95% bootstrap CIs, coverage and
 accuracy at τ. τ is only ever selected on the val split.
 
+**Calibration (temperature scaling).** τ picked on val can miss its precision target on the test
+signers when the scores are over-confident. `asl_ml.calibrate` fits one temperature T on the clean
+val split (NLL), moves the original to `model_uncalibrated.pt`, writes `model.pt` as a TorchScript
+wrapper returning `logits / T` (server, evaluate and `config.json` unchanged; top-1 unchanged), and
+records T and val NLL/ECE before and after in `calibration.json`. Then re-pick τ:
+
+```bash
+uv run python -m asl_ml.calibrate --model-dir ../artifacts/models/transformer-hpl-v1   # --force refits
+uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl-v1 \
+    --condition clean=landmarks/asl_citizen/clean --select-threshold 0.90 --write-threshold
+```
+
 ### Degradations (PRD §8.3, E2/E3)
 
 `configs/degradations.yaml` defines the conditions: resolution (`res720/480/360`), H.264 CRF
@@ -105,6 +117,10 @@ uv run python -m asl_ml.degrade --vocab configs/vocab_250.json --condition glass
 uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl-v1 \
     --condition clean=landmarks/asl_citizen/clean --degradations
 ```
+
+Watch a running degrade job: `uv run python -m asl_ml.progress` (matplotlib window, refreshes
+every 10 s: per-condition clips done / expected, mean hand-frame ratio vs clean on the same clips,
+overall ETA; `--once` prints a text table).
 
 `evaluate` adds, per condition, the change vs `clean` in percentage points with a 95% paired
 bootstrap CI over the clips both conditions have (`--reference` picks another baseline).
