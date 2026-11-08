@@ -36,13 +36,20 @@ conditions:
     motion: {rotation_deg: 1.5, shift: 0.015, smooth_s: 0.3}
   motion_strong:
     motion: {rotation_deg: 4.0, shift: 0.04, smooth_s: 0.3}
-  # Combined preset. PLACEHOLDER values until calibrated against real DAT stream stats (frame size,
-  # fps and bitrate logged by the app). 360 / 15 fps match what the app uploads (<= 640 px, ~15 fps).
-  # Strengthened slightly after the author reviewed the preview (2026-11-07): between the mild and
-  # strong single-axis levels. fps stays 15 (the app's upload rate) until the glasses spike.
+  # Combined preset, calibrated to the Oakley Meta HSTN + DAT stream + our app (2026-11-07):
+  #   - camera: 12 MP ultra-wide, ~100 deg FOV (vs ~60-70 deg webcam); signer at 1-2 m (PRD 8.2)
+  #     -> the signer's upper body fills ~1/3 of the frame height instead of nearly all of it:
+  #     zoom 0.45-0.75 (black borders stand in for the wider scene), larger off-center shift.
+  #   - DAT stream: portrait 720x1280 / 504x896 / 360x640, 15-30 fps (adaptive ladder, floor 15),
+  #     bandwidth-adaptive per-frame compression; the app then downsizes to <= 640 px long side,
+  #     JPEG q~70 -> effectively 360 px short side, 15 fps, heavy compression (CRF 34 stand-in).
+  #   - wearer's eyes ~1.6-1.7 m looking at the signer's hands -> 10-25 deg downward pitch;
+  #     natural head motion -> 3 deg / 3% jitter.
+  # Known approximation: the output keeps the source's 4:3 landscape shape (the stream is portrait).
+  # Re-check against real frames after the glasses spike (photo-loop fps may be < 15).
   glasses_like:
-    resolution: 288
+    resolution: 360
     fps: 15
     crf: 34
-    viewpoint: {pitch_deg: [10, 25], scale: [0.65, 0.9], shift: 0.12}
+    viewpoint: {pitch_deg: [10, 25], scale: [0.45, 0.75], shift: 0.15}
     motion: {rotation_deg: 3.0, shift: 0.03, smooth_s: 0.3}
