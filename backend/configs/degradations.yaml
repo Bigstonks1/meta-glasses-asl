@@ -46,10 +46,14 @@ conditions:
   #   - wearer's eyes ~1.6-1.7 m looking at the signer's hands -> 10-25 deg downward pitch;
   #     natural head motion -> 3 deg / 3% jitter.
   # Known approximation: the output keeps the source's 4:3 landscape shape (the stream is portrait).
+  # Framing re-calibrated from 2 real HSTN clips (author-recorded, Meta AI app, framing stats only:
+  # shoulder width 0.18 of frame height vs 0.56 in ASL Citizen, off-center 0.24 of width, hands in
+  # 20% of frames): zoom 0.25-0.40, shift 0.35. Those clips are calibration-only, never test data.
+  # Not modeled: the real signer also sits lower in frame (nose at 0.53 vs 0.35 height).
   # Re-check against real frames after the glasses spike (photo-loop fps may be < 15).
   glasses_like:
     resolution: 360
     fps: 15
     crf: 34
-    viewpoint: {pitch_deg: [10, 25], scale: [0.45, 0.75], shift: 0.15}
+    viewpoint: {pitch_deg: [10, 25], scale: [0.25, 0.4], shift: 0.35}
     motion: {rotation_deg: 3.0, shift: 0.03, smooth_s: 0.3}
