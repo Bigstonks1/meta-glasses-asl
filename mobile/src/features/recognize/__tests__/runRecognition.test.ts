@@ -2,7 +2,7 @@ import { createApiClient, type RecognitionResult } from '../../../api/client';
 import type { Capture, FrameSource } from '../../../sources/types';
 import { fakeServer, RESULT } from '../../../test/fakeServer';
 import { describeResult } from '../describeResult';
-import { capFrames, runRecognition } from '../runRecognition';
+import { CancelledError, capFrames, runRecognition } from '../runRecognition';
 
 jest.mock('../../../api/appendJpeg', () => ({ appendJpeg: jest.fn(async () => 500) }));
 
@@ -88,7 +88,7 @@ describe('runRecognition', () => {
       Promise.resolve(),
     );
     expect(speak).toHaveBeenCalledWith("Sorry, I didn't catch that.");
-    expect(describeResult(outcome.result)).toBe('Not confident enough to name a sign. Top guess was 31%.');
+    expect(describeResult(outcome.result)).toBe('Not confident enough to name a sign.');
     await outcome.telemetry;
   });
 
@@ -143,6 +143,59 @@ describe('runRecognition', () => {
     expect(outcome.result.speak_text).toBe('thank you');
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe('runRecognition robustness', () => {
+  it('labels telemetry with the network when one is set', async () => {
+    const { server, client, speak } = setup();
+    const outcome = await runRecognition(
+      { client, source: fakeSource(10), sessionId: SESSION, speak, network: 'hotspot' },
+      Promise.resolve('finish'),
+    );
+    await outcome.telemetry;
+    expect(server.latencyReports()[0]).toMatchObject({ network: 'hotspot', session_id: SESSION });
+  });
+
+  it('drops a cancelled window unsent and cleans up', async () => {
+    const { server, client, speak } = setup();
+    const cleanup = jest.fn(async () => {});
+    const onSending = jest.fn();
+    await expect(
+      runRecognition(
+        { client, source: fakeSource(20, { cleanup }), sessionId: SESSION, speak, onSending },
+        Promise.resolve('cancel'),
+      ),
+    ).rejects.toBeInstanceOf(CancelledError);
+    expect(server.calls).toHaveLength(0);
+    expect(onSending).not.toHaveBeenCalled();
+    expect(speak).not.toHaveBeenCalled();
+    expect(cleanup).toHaveBeenCalled();
+  });
+
+  it('gives up on a server that does not answer, with a clear message', async () => {
+    const speak = jest.fn(async () => 1);
+    // Never answers; only the abort signal ends the request.
+    const hanging = (async (input: Request) =>
+      new Promise((_, reject) => input.signal.addEventListener('abort', () => reject(new Error('aborted'))))) as typeof fetch;
+    const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: hanging });
+    await expect(
+      runRecognition(
+        { client, source: fakeSource(10), sessionId: SESSION, speak, requestTimeoutMs: 30 },
+        Promise.resolve(),
+      ),
+    ).rejects.toThrow(/The server took more than .* to answer/);
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it('reports an unreachable server', async () => {
+    const speak = jest.fn(async () => 1);
+    const offline = (async () => Promise.reject(new TypeError('Network request failed'))) as typeof fetch;
+    const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: offline });
+    await expect(
+      runRecognition({ client, source: fakeSource(10), sessionId: SESSION, speak }, Promise.resolve()),
+    ).rejects.toThrow('Could not reach the server');
+    expect(speak).not.toHaveBeenCalled();
   });
 });
 

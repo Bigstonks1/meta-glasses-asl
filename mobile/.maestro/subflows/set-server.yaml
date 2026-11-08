@@ -1,0 +1,19 @@
+# Subflow: point the app at ${SERVER_URL} and wait until the server is ready.
+appId: edu.boisestate.glasssign
+---
+- tapOn:
+    id: "settings-button"
+- tapOn:
+    id: "server-url-input"
+- eraseText: 40
+- inputText: ${SERVER_URL}
+- tapOn: # the title; dismisses the keyboard without pressing back
+    id: "settings-title"
+- scrollUntilVisible:
+    element:
+      id: "save-settings"
+- tapOn:
+    id: "save-settings"
+- extendedWaitUntil:
+    visible: "Server ready"
+    timeout: 20000

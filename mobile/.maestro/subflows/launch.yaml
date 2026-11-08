@@ -15,7 +15,16 @@ appId: edu.boisestate.glasssign
       visible: "Close"
     commands:
       - tapOn: "Close"
-- extendedWaitUntil:
-    visible:
-      id: "listen-button"
+- extendedWaitUntil: # the header; the dev-client menu may cover the Listen button
+    visible: "GlassSign"
     timeout: 60000
+# The dev-client menu sometimes slides up a moment after the app appears; dismiss it.
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: "Go home"
+    commands:
+      - pressKey: back
+- assertVisible:
+    id: "listen-button"

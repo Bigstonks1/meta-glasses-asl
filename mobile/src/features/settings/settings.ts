@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
+import type { LatencyReport } from '../../api/client';
 import type { MockSet } from '../../sources/mock';
 import type { FrameSourceKind } from '../../sources/types';
 
@@ -10,6 +11,8 @@ export type Settings = {
   source: FrameSourceKind;
   /** Which bundled clip the mock source replays. */
   mockSet: MockSet;
+  /** How the phone reaches the server; labels latency telemetry (set on the Trials screen). */
+  network: NonNullable<LatencyReport['network']>;
 };
 
 // Default points at the Prism mock (`npm run mock:api`, port 4010). The Android
@@ -20,6 +23,7 @@ export const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
   source: 'mock',
   mockSet: 'hands',
+  network: 'unknown',
 };
 
 const KEY = 'glasssign.settings.v1';
