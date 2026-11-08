@@ -5,6 +5,7 @@ import { AVAILABLE_SOURCES } from '../../sources';
 import type { MockSet } from '../../sources/mock';
 import { type FrameSourceKind, SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
+import { GlassesConnect } from './GlassesConnect';
 import { type Settings, normalizeServerUrl, validateServerUrl } from './settings';
 import { type ConnectionCheck, testConnection } from './testConnection';
 
@@ -129,6 +130,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
                   <Text style={styles.hint}>{SOURCE_HINT[kind]}</Text>
                 </View>
               </Pressable>
+              {kind === 'glasses' && selected ? <GlassesConnect /> : null}
               {kind === 'mock' && selected ? (
                 <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Sample clip">
                   {(Object.keys(MOCK_SET_LABELS) as MockSet[]).map((set) => (

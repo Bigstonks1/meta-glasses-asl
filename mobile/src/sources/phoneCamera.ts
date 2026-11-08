@@ -44,16 +44,6 @@ export function createPhoneCameraSource(
     return shots;
   }
 
-  const deleteAll = (uris: string[]) => {
-    for (const uri of uris) {
-      try {
-        new File(uri).delete();
-      } catch {
-        // already gone
-      }
-    }
-  };
-
   return {
     kind: 'phone_camera',
     async start() {
@@ -68,7 +58,7 @@ export function createPhoneCameraSource(
       const shots: Shot[] = [];
       loop = grab(camera, shots).catch((e: unknown) => {
         running = false;
-        deleteAll(shots.map((s) => s.uri));
+        deleteFiles(shots.map((s) => s.uri));
         throw new Error(`The phone camera stopped: ${e instanceof Error ? e.message : String(e)}`);
       });
       loop.catch(() => {}); // surfaced by stop(); avoids an unhandled rejection in between
@@ -86,13 +76,29 @@ export function createPhoneCameraSource(
         frames,
         fps: Math.round(Math.min(60, Math.max(0.1, fps)) * 10) / 10,
         sourceResolution: first ? [first.width, first.height] : undefined,
-        cleanup: async () => deleteAll([...shots.map((s) => s.uri), ...frames.map((f) => f.uri)]),
+        cleanup: async () => deleteFiles([...shots.map((s) => s.uri), ...frames.map((f) => f.uri)]),
       };
     },
   };
 }
 
-async function downsize(uri: string, width: number, height: number): Promise<string> {
+export function deleteFiles(uris: string[]) {
+  for (const uri of uris) {
+    try {
+      new File(uri).delete();
+    } catch {
+      // already gone
+    }
+  }
+}
+
+/** Re-encodes a JPEG at <= 640 px long side, q0.7. Pass 0 x 0 when the size is unknown. */
+export async function downsize(uri: string, width: number, height: number): Promise<string> {
+  if (!width || !height) {
+    const probe = await manipulateAsync(uri, []);
+    ({ width, height } = probe);
+    deleteFiles([probe.uri]);
+  }
   const scale = MAX_LONG_SIDE / Math.max(width, height);
   const size = width >= height ? { width: MAX_LONG_SIDE } : { height: MAX_LONG_SIDE };
   const out = await manipulateAsync(uri, scale < 1 ? [{ resize: size }] : [], {

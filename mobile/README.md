@@ -6,11 +6,12 @@ Expo (React Native, TypeScript) app with a dev client. iPhone + Oakley Meta HSTN
 
 ```
 src/api/        schema.d.ts (generated, never edit) + typed openapi-fetch client
-src/sources/    FrameSource: glasses (placeholder seam) | phone_camera | mock (synthetic frames)
+src/sources/    FrameSource: glasses (DAT adapter, see docs/glasses-spike.md) | phone_camera | mock (synthetic clips)
 src/features/   recognize flow, tts, settings, health, telemetry
 src/ui/         design tokens
-e2e/            Playwright tests on the web build (mock source only)
-.maestro/       Maestro flows for the Android emulator (mock source)
+e2e/            Playwright tests on the web build (mock source only); fixtures/models for the real-backend suite
+.maestro/       Maestro flows for the Android emulator (mock source); real-backend/ needs the FastAPI server
+docs/           glasses-spike.md: the one-iOS-build plan for the glasses
 ```
 
 ## Commands
@@ -23,6 +24,8 @@ e2e/            Playwright tests on the web build (mock source only)
 | `npm run mock:api` | Prism mock on :4010 (see `scripts/mock-api.mjs` for the one multipart relaxation) |
 | `npm run web` | Expo web build (mock source only) |
 | `npm run test:e2e` | Playwright; starts the mock API (:4010) and Expo web (:8091) itself |
+| `npm run test:e2e:real` | Playwright against the real FastAPI server from `../backend` (needs `uv`); starts :8001-8003 and Expo web itself. See `playwright.real.config.ts` |
+| `npm run real:api` | The real server on :8001 with the backend's dev-fake model (for Maestro or manual runs) |
 | `npm run android` | Local dev-client build on the emulator (`expo run:android`), never EAS |
 
 Maestro (emulator running, mock API on :4010, Metro on :8092):
@@ -31,6 +34,11 @@ Maestro (emulator running, mock API on :4010, Metro on :8092):
 npx expo start --dev-client --port 8092
 maestro test .maestro
 ```
+
+Against the real server (`npm run real:api` first): `maestro test .maestro/real-backend`.
+
+The real server sends no CORS headers. The native app doesn't care; the web build
+does, so the real-backend Playwright suite launches Chromium with web security off.
 
 ### Windows native build: path length
 
@@ -47,6 +55,19 @@ Metro can serve the JS from this worktree as usual.
 
 A runtime setting (Settings screen), stored on the device. Defaults point at the Prism mock: `http://localhost:4010` (web/iOS) and `http://10.0.2.2:4010` (Android emulator). For the real server use the laptop's LAN address, e.g. `http://192.168.1.20:8001`.
 
+## Phone camera
+
+expo-camera has no JS frame stream, so the source takes stills back to back, capped
+at 15 fps, and downsizes each one while the window is still open. `t_ms` and `fps` in
+the request are measured. On the "augi" emulator: ~12 fps, 31 frames per 2.5 s window,
+about 0.55 s from sign end to speech against a local server. Expect fewer fps on a phone.
+
+The debug line under each result shows sign-end-to-speech time, server stage timings,
+the network remainder and the capture rate.
+
 ## Mock frames
 
-`assets/mock-frames/` are synthetic abstract shapes made by `scripts/make_mock_frames.py`. Never replace them with dataset frames or recordings of people.
+`assets/mock-frames/` are synthetic abstract shapes made by `scripts/make_mock_frames.py`;
+`assets/mock-frames-dark/` is the same scene at near-black brightness ("Lens covered" in
+Settings), which the server reports as `no_hands`. Never replace them with dataset frames
+or recordings of people.
