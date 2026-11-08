@@ -1,5 +1,6 @@
 #!/bin/bash
-# Template: train one config on a single GPU, then evaluate on the clean test split.
+# Template: train one config on a single GPU, then evaluate on the clean test split and every
+# degraded condition whose landmarks were staged (asl_ml.evaluate --degradations).
 # Unverified against the cluster: adjust partition/account/modules to your site.
 #
 #   sbatch --export=ALL,CONFIG=configs/train_transformer.yaml hpc/train.sbatch
@@ -34,6 +35,7 @@ nvidia-smi || true
 uv run python -m asl_ml.train --config "$CONFIG" --device cuda
 MODEL_ID=$(uv run python -c "import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))['model_id'])" "$CONFIG")
 uv run python -m asl_ml.evaluate --model-dir "$ASL_ARTIFACTS_ROOT/models/$MODEL_ID" \
-    --condition clean=landmarks/asl_citizen/clean --select-threshold 0.90 --device cuda
+    --condition clean=landmarks/asl_citizen/clean --degradations --select-threshold 0.90 \
+    --device cuda
 
 rm -rf "$SCRATCH"

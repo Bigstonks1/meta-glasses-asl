@@ -123,12 +123,17 @@ Training and eval only need the landmark cache and the split CSVs (no videos, no
    (keep it in your private space: the ASL Citizen license forbids redistribution).
 3. `sbatch --export=ALL,CONFIG=configs/train_transformer.yaml hpc/train.sbatch`
    (edit partition/GRES/paths at the top of `hpc/train.sbatch` first). It stages the data to
-   node-local scratch, trains with `--device cuda`, and evaluates.
+   node-local scratch, trains with `--device cuda`, and evaluates on clean plus every degraded
+   condition present under `landmarks/asl_citizen/`.
 4. Retrieve the artifact: `rsync -a hpc:~/meta-glasses-asl/artifacts/models/<model_id> artifacts/models/`.
 
 Paths are all overridable (`ASL_DATA_ROOT`, `ASL_ARTIFACTS_ROOT`, `--data-root`, `--artifacts-root`).
 If you run `asl_ml.extract` on the cluster and `import cv2` fails with `libGL.so.1`, load your
 site's mesa/OpenGL module.
+
+Degradation (needs the videos and MediaPipe, CPU only) can run on the laptop or on a CPU node with
+`hpc/degrade.sbatch` (`CONDITIONS`, `SPLITS` env vars; see its header). Rsync the resulting
+`landmarks/asl_citizen/<condition>/` dirs to the training data dir before `train.sbatch`.
 
 ## Tests and lint
 
