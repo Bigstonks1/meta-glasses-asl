@@ -1,0 +1,69 @@
+# Unsure results with the mock source. Needs the Prism mocks that answer with one
+# contract example: `node scripts/mock-api.mjs 4011 low_confidence` and
+# `node scripts/mock-api.mjs 4012 no_hands`.
+appId: edu.boisestate.glasssign
+env:
+  METRO_URL: http%3A%2F%2F10.0.2.2%3A8092
+---
+- runFlow: subflows/launch.yaml
+- runFlow:
+    file: subflows/set-server.yaml
+    env:
+      SERVER_URL: http://10.0.2.2:4011
+
+# low_confidence: fallback spoken, hint, guesses marked as unconfirmed, one-tap retry.
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible:
+      id: "result-status"
+      text: "Low confidence"
+    timeout: 20000
+- assertVisible:
+    id: "speak-text"
+    text: "Sorry, I didn't catch that."
+- assertVisible:
+    id: "result-hint"
+    text: "Ask the signer to sign again, a little slower."
+- assertVisible:
+    id: "listen-button"
+    text: "Try again"
+- scrollUntilVisible:
+    element: "Unconfirmed guesses. Not spoken."
+- tapOn:
+    id: "show-signer"
+- assertVisible:
+    id: "signer-main"
+    text: "Please sign again."
+- assertNotVisible: "hello"
+- tapOn:
+    id: "signer-view"
+- assertVisible:
+    id: "listen-button"
+    text: "Try again"
+
+# no_hands: hint points at the lens, no guesses.
+- runFlow:
+    file: subflows/set-server.yaml
+    env:
+      SERVER_URL: http://10.0.2.2:4012
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible:
+      id: "result-status"
+      text: "No hands seen"
+    timeout: 20000
+- assertVisible:
+    id: "result-hint"
+    text: "Check that the lens is uncovered.*"
+- assertNotVisible:
+    id: "prediction-0"

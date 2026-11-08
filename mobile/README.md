@@ -7,7 +7,7 @@ Expo (React Native, TypeScript) app with a dev client. iPhone + Oakley Meta HSTN
 ```
 src/api/        schema.d.ts (generated, never edit) + typed openapi-fetch client
 src/sources/    FrameSource: glasses (DAT adapter, see docs/glasses-spike.md) | phone_camera | mock (synthetic clips)
-src/features/   recognize flow, tts, settings, health, telemetry
+src/features/   recognize flow, tts, settings, health, telemetry, latency trials
 src/ui/         design tokens
 e2e/            Playwright tests on the web build (mock source only); fixtures/models for the real-backend suite
 .maestro/       Maestro flows for the Android emulator (mock source); real-backend/ needs the FastAPI server
@@ -28,9 +28,12 @@ docs/           glasses-spike.md: the one-iOS-build plan for the glasses
 | `npm run real:api` | The real server on :8001 with the backend's dev-fake model (for Maestro or manual runs) |
 | `npm run android` | Local dev-client build on the emulator (`expo run:android`), never EAS |
 
-Maestro (emulator running, mock API on :4010, Metro on :8092):
+Maestro (emulator running, mock APIs on :4010-4012, Metro on :8092):
 
 ```
+npm run mock:api                                  # :4010
+node scripts/mock-api.mjs 4011 low_confidence     # for .maestro/unsure.yaml
+node scripts/mock-api.mjs 4012 no_hands           # for .maestro/unsure.yaml
 npx expo start --dev-client --port 8092
 maestro test .maestro
 ```
@@ -64,6 +67,26 @@ about 0.55 s from sign end to speech against a local server. Expect fewer fps on
 
 The debug line under each result shows sign-end-to-speech time, server stage timings,
 the network remainder and the capture rate.
+
+## Latency trials (PRD O3)
+
+Trials (top right) runs the N >= 50 study: pick the network (Wi-Fi, hotspot, tunnel;
+saved in settings and sent as `LatencyReport.network` with every recognition), then one
+tap per trial. The window closes on its own after 2.5 s, or tap again at sign end. The
+screen keeps the running median and p90 of `tts_start - capture_end` (nearest-rank p90)
+and the median server stages. Only trials where speech started count toward N. Each
+batch has its own `session_id`, so its rows can be pulled from the server's telemetry
+log. Share CSV opens the system share sheet (React Native `Share`, no native
+dependency); where that isn't available the CSV is shown to copy. The batch lives in
+memory until "New session" or an app restart; the server log is the durable record.
+
+## Robustness
+
+- One request at a time: taps while frames are being sent or speech is starting are ignored.
+- The recognize request times out after 10 s with a message and a Try again button; a
+  failed request re-checks server health so the header shows "Can't reach server".
+- If the app leaves the foreground during a capture window, the window is cancelled and
+  nothing is sent.
 
 ## Mock frames
 
