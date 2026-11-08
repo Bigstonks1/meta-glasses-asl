@@ -125,7 +125,8 @@ def test_manual_matches_reject_unknown_sign_gloss_and_duplicates():
 
 def test_shipped_manual_matches_file():
     manual = json.loads(DEFAULT_MANUAL.read_text(encoding="utf-8"))
-    assert len(manual) == 13 and manual["dad"] == "FATHER"
+    assert len(manual) == 12 and manual["dad"] == "FATHER"
+    assert "wake" not in manual  # Kaggle "awake" already matches AWAKE exactly
     assert len(set(manual.values())) == len(manual)
 
 
