@@ -35,6 +35,16 @@ export function fakeServer(opts: { result?: RecognitionResult; healthStatus?: nu
         ? json(opts.healthStatus, { code: opts.healthStatus === 401 ? 'unauthorized' : 'internal', message: 'boom' })
         : json(200, { status: 'ok', model_loaded: true, api_version: '1.0.0' });
     }
+    if (path === '/v1/model') {
+      return json(200, {
+        model_id: 'test-model',
+        architecture: 'other',
+        num_classes: 250,
+        num_frames: 32,
+        keypoint_set: 'hands_pose_lips',
+        confidence_threshold: 0.55,
+      });
+    }
     if (path === '/v1/recognize/frames') return json(200, opts.result ?? RESULT);
     if (path === '/v1/telemetry/latency') return new Response(null, { status: 204 });
     return json(404, { code: 'bad_request', message: 'not found' });

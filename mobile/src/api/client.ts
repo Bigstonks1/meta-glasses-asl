@@ -4,6 +4,7 @@ import { appendJpeg } from './appendJpeg';
 import type { components, paths } from './schema';
 
 export type Health = components['schemas']['Health'];
+export type ModelInfo = components['schemas']['ModelInfo'];
 export type FramesMeta = components['schemas']['FramesMeta'];
 export type RecognitionResult = components['schemas']['RecognitionResult'];
 export type Prediction = components['schemas']['Prediction'];
@@ -60,6 +61,12 @@ async function withTimeout<T>(ms: number, fn: (signal: AbortSignal) => Promise<T
 
 export async function getHealth(client: ApiClient, timeoutMs = 4000): Promise<Health> {
   const { data, error, response } = await withTimeout(timeoutMs, (signal) => client.GET('/v1/health', { signal }));
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return data;
+}
+
+export async function getModel(client: ApiClient, timeoutMs = 4000): Promise<ModelInfo> {
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) => client.GET('/v1/model', { signal }));
   if (!data) throw new ApiError(describeError(error, response.status), response.status);
   return data;
 }

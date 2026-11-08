@@ -2,14 +2,21 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AVAILABLE_SOURCES } from '../../sources';
+import type { MockSet } from '../../sources/mock';
 import { type FrameSourceKind, SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
-import { type Settings, validateServerUrl } from './settings';
+import { type Settings, normalizeServerUrl, validateServerUrl } from './settings';
+import { type ConnectionCheck, testConnection } from './testConnection';
 
 const SOURCE_HINT: Record<FrameSourceKind, string> = {
   glasses: 'Oakley Meta glasses over Bluetooth.',
   phone_camera: "The phone's rear camera. Use this if the glasses stream fails.",
   mock: 'Bundled sample frames, for testing without a camera.',
+};
+
+const MOCK_SET_LABELS: Record<MockSet, string> = {
+  hands: 'Shapes in view',
+  dark: 'Lens covered',
 };
 
 type Props = {
@@ -24,12 +31,22 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   const [source, setSource] = useState<FrameSourceKind>(
     AVAILABLE_SOURCES.includes(initial.source) ? initial.source : AVAILABLE_SOURCES[0],
   );
+  const [mockSet, setMockSet] = useState<MockSet>(initial.mockSet);
   const [error, setError] = useState<string | null>(null);
+  const [check, setCheck] = useState<ConnectionCheck | 'checking' | null>(null);
 
   const save = () => {
     const problem = validateServerUrl(serverUrl);
     setError(problem);
-    if (!problem) onSave({ serverUrl: serverUrl.trim(), apiKey: apiKey.trim(), source });
+    if (!problem) onSave({ serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet });
+  };
+
+  const runCheck = () => {
+    const problem = validateServerUrl(serverUrl);
+    setError(problem);
+    if (problem) return;
+    setCheck('checking');
+    testConnection(normalizeServerUrl(serverUrl), apiKey).then(setCheck);
   };
 
   return (
@@ -54,7 +71,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           style={[styles.input, error && styles.inputError]}
         />
         <Text style={error ? styles.error : styles.hint} testID="server-url-hint">
-          {error ?? "Your laptop's address on the same Wi-Fi, for example http://192.168.1.20:8001"}
+          {error ?? "Your laptop's address on the same Wi-Fi or hotspot, for example 192.168.1.20:8001"}
         </Text>
       </View>
 
@@ -76,25 +93,59 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
         <Text style={styles.hint}>Only needed when the server is reached through a tunnel.</Text>
       </View>
 
+      <View style={styles.field}>
+        <Pressable
+          testID="test-connection"
+          accessibilityRole="button"
+          onPress={runCheck}
+          disabled={check === 'checking'}
+          style={({ pressed }) => [styles.check, pressed && styles.pressed]}
+        >
+          <Text style={styles.secondaryText}>{check === 'checking' ? 'Testing' : 'Test connection'}</Text>
+        </Pressable>
+        {check && check !== 'checking' ? (
+          <Text testID="connection-result" accessibilityLiveRegion="polite" style={check.ok ? styles.ok : styles.error}>
+            {check.text}
+          </Text>
+        ) : null}
+      </View>
+
       <View style={styles.field} accessibilityRole="radiogroup">
         <Text style={styles.label}>Camera input</Text>
         {AVAILABLE_SOURCES.map((kind) => {
           const selected = kind === source;
           return (
-            <Pressable
-              key={kind}
-              testID={`source-${kind}`}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              onPress={() => setSource(kind)}
-              style={[styles.option, selected && styles.optionSelected]}
-            >
-              <View style={[styles.radio, selected && styles.radioSelected]} />
-              <View style={styles.optionText}>
-                <Text style={styles.optionTitle}>{SOURCE_LABELS[kind]}</Text>
-                <Text style={styles.hint}>{SOURCE_HINT[kind]}</Text>
-              </View>
-            </Pressable>
+            <View key={kind}>
+              <Pressable
+                testID={`source-${kind}`}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
+                onPress={() => setSource(kind)}
+                style={[styles.option, selected && styles.optionSelected]}
+              >
+                <View style={[styles.radio, selected && styles.radioSelected]} />
+                <View style={styles.optionText}>
+                  <Text style={styles.optionTitle}>{SOURCE_LABELS[kind]}</Text>
+                  <Text style={styles.hint}>{SOURCE_HINT[kind]}</Text>
+                </View>
+              </Pressable>
+              {kind === 'mock' && selected ? (
+                <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Sample clip">
+                  {(Object.keys(MOCK_SET_LABELS) as MockSet[]).map((set) => (
+                    <Pressable
+                      key={set}
+                      testID={`mock-set-${set}`}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: set === mockSet }}
+                      onPress={() => setMockSet(set)}
+                      style={[styles.pill, set === mockSet && styles.pillSelected]}
+                    >
+                      <Text style={[styles.pillText, set === mockSet && styles.pillTextSelected]}>{MOCK_SET_LABELS[set]}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+            </View>
           );
         })}
       </View>
@@ -128,6 +179,17 @@ const styles = StyleSheet.create({
     backgroundColor: color.paper,
   },
   inputError: { borderColor: color.danger },
+  check: {
+    minHeight: touch.min,
+    alignSelf: 'flex-start',
+    paddingHorizontal: space.l,
+    borderRadius: touch.min / 2,
+    borderWidth: 2,
+    borderColor: color.ink,
+    justifyContent: 'center',
+  },
+  pressed: { opacity: 0.7 },
+  ok: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.ok },
   hint: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.muted },
   error: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.danger },
   option: {
@@ -144,6 +206,18 @@ const styles = StyleSheet.create({
   radioSelected: { backgroundColor: color.live, borderColor: color.live },
   optionText: { flex: 1, gap: 2 },
   optionTitle: { fontFamily: font.display, fontSize: size.lead + 2, color: color.ink },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s, paddingVertical: space.m, paddingLeft: 24 + space.m },
+  pill: {
+    minHeight: touch.min,
+    paddingHorizontal: space.m,
+    borderRadius: touch.min / 2,
+    borderWidth: 2,
+    borderColor: color.ink,
+    justifyContent: 'center',
+  },
+  pillSelected: { backgroundColor: color.ink },
+  pillText: { fontFamily: font.text, fontSize: size.small, fontWeight: '600', color: color.ink },
+  pillTextSelected: { color: color.paper },
   actions: { flexDirection: 'row', gap: space.m },
   primary: {
     flex: 1,

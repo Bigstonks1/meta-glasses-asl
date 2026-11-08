@@ -1,0 +1,46 @@
+import { fakeServer } from '../../../test/fakeServer';
+import { normalizeServerUrl, validateServerUrl } from '../settings';
+import { testConnection } from '../testConnection';
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
+);
+
+describe('server address', () => {
+  it('accepts a bare LAN address and adds http://', () => {
+    expect(normalizeServerUrl(' 192.168.1.20:8001/ ')).toBe('http://192.168.1.20:8001');
+    expect(validateServerUrl('192.168.1.20:8001')).toBeNull();
+    expect(normalizeServerUrl('https://abc.trycloudflare.com')).toBe('https://abc.trycloudflare.com');
+    expect(validateServerUrl('https://abc.trycloudflare.com')).toBeNull();
+  });
+
+  it('rejects things that are not an address', () => {
+    for (const bad of ['', 'not a url', 'http://', '192.168.1.20:99999', 'ftp://host']) {
+      expect(validateServerUrl(bad)).toContain('Enter a full address');
+    }
+  });
+});
+
+describe('test connection', () => {
+  it('reports the loaded model', async () => {
+    const server = fakeServer();
+    const check = await testConnection('http://10.0.2.2:8001', '', server.fetch);
+    expect(check.ok).toBe(true);
+    expect(check.text).toMatch(/^Connected in \d+ ms\. Model test-model, 250 signs, threshold 0.55\.$/);
+    expect(server.calls.map((c) => c.path)).toEqual(['/v1/health', '/v1/model']);
+  });
+
+  it('explains a rejected API key', async () => {
+    const check = await testConnection('http://10.0.2.2:8001', 'x', fakeServer({ healthStatus: 401 }).fetch);
+    expect(check).toEqual({ ok: false, text: expect.stringContaining('Check the API key in Settings') });
+  });
+
+  it('explains an unreachable server', async () => {
+    const down = async () => {
+      throw new TypeError('Network request failed');
+    };
+    const check = await testConnection('http://10.0.2.2:8001', '', down);
+    expect(check.ok).toBe(false);
+    expect(check.text).toContain("Can't reach http://10.0.2.2:8001");
+  });
+});
