@@ -1,0 +1,28 @@
+# E1 baseline: ST-GCN on the 27-point OpenHands set, retrained on the 250-sign subset.
+# Mirrors microsoft/ASL-citizen-code ST-GCN (128 frames, shoulder normalization, Adam 1e-3,
+# 100 epochs, batch 32, shear + rotation augmentation). Paths under data: are relative to the
+# data root (ASL_DATA_ROOT / --data-root); vocab is relative to this file.
+model_id: stgcn-openhands27-v1
+architecture: stgcn
+keypoint_set: openhands27
+normalization: shoulder
+num_frames: 128
+confidence_threshold: 0.5  # placeholder; pick tau on val with asl_ml.evaluate --select-threshold
+seed: 0
+data:
+  vocab: vocab_250.json
+  splits_dir: asl_citizen/splits
+  landmarks_dir: landmarks/asl_citizen/clean
+model:
+  dropout: 0.0
+  head_dropout: 0.05
+train:
+  epochs: 100
+  batch_size: 32
+  lr: 1.0e-3
+  weight_decay: 0.0
+  amp: true
+  num_workers: 0
+augment:
+  rotation_deg: 6   # ~0.1 rad, as in the original RotatationTransform(0.1)
+  shear: 0.1

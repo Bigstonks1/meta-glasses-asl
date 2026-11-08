@@ -9,6 +9,12 @@ dependencies = [
     "uvicorn[standard]",
     "python-multipart",
     "pillow",
+    # Legacy mp.solutions.holistic (removed in later releases); matches ASL Citizen/Kaggle tooling.
+    "mediapipe==0.10.21",
+    "numpy>=1.26,<2",  # mediapipe 0.10.21 needs numpy 1.x
+    "opencv-contrib-python>=4.10,<4.11",  # video I/O; same package mediapipe pulls in
+    "torch>=2.6,<2.10",
+    "pyyaml>=6.0.3",
 ]
 
 [dependency-groups]
@@ -17,8 +23,16 @@ dev = [
     "httpx",
     "openapi-core",
     "ruff",
-    "pyyaml>=6.0.3",
 ]
+
+# CUDA 12.6 wheels on Windows/Linux (RTX 4060 locally, L40S on HPC); CPU fallback works with them too.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [build-system]
 requires = ["hatchling"]
@@ -36,3 +50,4 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: runs real MediaPipe or a training loop (deselect with -m 'not slow')"]
