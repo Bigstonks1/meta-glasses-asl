@@ -113,7 +113,7 @@ artifacts/models/<model_id>/
 
 - **Never commit** dataset files, extracted landmarks, degraded videos, test recordings, or model weights. ASL Citizen's license is non-commercial research only and forbids redistributing the data *or modifications*. Everything lives in gitignored `data/` and `artifacts/`.
 - Bundled mock frames and test fixtures must be **self-recorded or synthetic**, never frames or landmarks from ASL Citizen or Kaggle.
-- **Do not use WLASL** (scraped without consent).
+- **Do not use WLASL data** (scraped without consent): never download it, train on it, or tune on it. Author-approved exception (2026-11-08): third-party models *pre-trained* on WLASL (OpenHands ST-GCN/SL-GCN, WLASL I3D) may be run locally as **evaluation-only comparison baselines**, labeled as WLASL-trained in every table. Their weights live in `artifacts/external/` and are never committed or used to train or initialize our models.
 - Glasses test recordings are a **test set only**. Never use them for training, tuning, or threshold selection.
 - No recording of people without written consent. Respect the IRB gate in PRD §8.2.
 - The product copy must never present the tool as a replacement for interpreters. Low-confidence results must use the fallback phrase, not a guess.
