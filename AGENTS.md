@@ -62,8 +62,7 @@ Rules:
 - Generate types from the spec and never hand-edit them:
   `npx openapi-typescript ../contracts/openapi.yaml -o src/api/schema.d.ts`
 - Call the API only through the typed client (`openapi-fetch`) in `src/api/`.
-- Before the backend exists, develop against a mock server:
-  `npx @stoplight/prism-cli mock contracts/openapi.yaml -p 4010` (run from the repo root)
+- Without a running backend, develop against the Prism mock on port 4010: `npm run mock:api` (from `mobile/`). Prism can't validate multipart bodies, so this script mocks a copy of the contract in which only the `FramesRequest` schema is loosened. Every other request and response is still validated. A plain `npx @stoplight/prism-cli mock contracts/openapi.yaml -p 4010` returns 400 on `/v1/recognize/frames`.
 
 **Contract changes**
 1. Only on `main`, in a commit by itself, message prefix `contract:`. Bump `info.version` (minor for additive changes, major for breaking ones).
@@ -89,7 +88,8 @@ artifacts/models/<model_id>/
 - Python **3.12** (not 3.13: MediaPipe wheel support), managed with **uv**. `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run ruff format`.
 - Run the server: `uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001` (bind `0.0.0.0` so the phone can reach it; 8000 is taken by Docker/WSL on the dev laptop).
 - MediaPipe: use Holistic (legacy `solutions.holistic`, pinned in `uv.lock`) so landmarks match ASL Citizen's ST-GCN and the Kaggle data. Extract the **full** Holistic output once per clip and cache it under `data/landmarks/`. Models select keypoint subsets from configs.
-- Training: PyTorch, single GPU (RTX 4060, 8 GB). Every run is driven by a YAML config in `backend/configs/`, seeded, and writes to `artifacts/`.
+- Data: the `asl_ml` CLIs read `ASL_DATA_ROOT` (default `<repo>/data`) and `ASL_ARTIFACTS_ROOT` (default `<repo>/artifacts`). Keep one shared data folder outside the worktrees and point `ASL_DATA_ROOT` at it. The datasets are fetched into Google Drive with `scripts/colab/glasssign_fetch_data.ipynb`, which saves the ASL Citizen splits, a tar of the vocabulary subset's videos, and the Kaggle vocabulary files. The expected layout is in `backend/README.md`.
+- Training: PyTorch, driven by a YAML config in `backend/configs/`, seeded, and writes to `artifacts/`. Use the local RTX 4060 (8 GB) for small runs and the HPC's L40S GPUs for longer ones (`backend/hpc/train.sbatch`, a SLURM template not yet tried on the cluster). Training and eval need only the cached landmarks, not the videos.
 - Eval: one CLI produces top-1/top-5 tables per condition (clean, each degradation level, glasses set). Results tables come from scripts, never hand-typed.
 - Always evaluate on **ASL Citizen test-split signers** (unseen in training). Never report training-signer accuracy as a headline.
 - Privacy: process uploaded frames in memory, **never write raw frames to disk**. Persist landmarks only when `store_landmarks: true`.
@@ -97,14 +97,15 @@ artifacts/models/<model_id>/
 ## Mobile conventions
 
 - Expo + **dev client** (the DAT bridge is a native module, so Expo Go won't work). TypeScript strict.
-- Glasses bridge: `@chrisgocode/expo-meta-wearables-dat` (community, unaffiliated). If it can't deliver frames on iOS, write a minimal Expo native module around Meta's Swift package instead. Keep the native surface as small as possible.
+- Glasses bridge: `@chrisgocode/expo-meta-wearables-dat` (community, unaffiliated). In v2.2.0 the stream events carry **only frame metadata** to JS. Images reach JS only through `capturePhoto` (a JPEG file), so `src/sources/glasses.ts` captures photos in a loop during the window. The package is loaded as an optional native module and isn't installed until the hardware spike (`mobile/docs/glasses-spike.md`). If the photo loop is too slow (under ~4 fps), patch the wrapper to export stream frames, or write a minimal Expo native module around Meta's Swift package. Keep the native surface as small as possible.
 - **Every input goes through a `FrameSource` interface** (`glasses` | `phone_camera` | `mock`) so the recognize flow is testable without hardware. `mock` replays bundled sample frames.
 - TTS: `expo-speech` (on-device). Speak exactly the server's `speak_text`.
 - Server URL is a runtime setting (LAN IP, hotspot, or tunnel), never hard-coded.
 - Send latency telemetry (`POST /v1/telemetry/latency`) after every recognition.
 
 **Builds: there's no Mac in this project.**
-- Day-to-day: run the Android emulator on Windows with the dev client and the `mock` source. JS changes hot-reload over Metro.
+- Day-to-day: run the Android emulator on Windows (AVD `augi`) with the dev client and the `mock` source. JS changes hot-reload over Metro. Ports on the dev laptop: Expo web 8091 and Metro 8092, because 8081 is taken. Local `expo run:android` builds can hit the Windows 260-character path limit; see `mobile/README.md` for the workaround.
+- Tests: Jest; Playwright on the Expo web build (`npm run test:e2e` against Prism, `npm run test:e2e:real` against the real backend); Maestro flows in `mobile/.maestro/` on the emulator.
 - iPhone: `eas build --profile development --platform ios`, installed on the author's iPhone. The EAS free tier allows about **15 iOS builds/month**, so rebuild **only** when native dependencies or config change, and batch native changes. Don't trigger an EAS build without asking the user.
 - The iOS Simulator is not available (it needs macOS).
 

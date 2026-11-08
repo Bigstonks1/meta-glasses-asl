@@ -313,7 +313,7 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 | Q3 | Confirm O1/O2/O3 target numbers | Author | After W2 baseline |
 | Q4 | Glasses test-set size (§8.2) and which contacts can participate | Author | Nov 22 |
 | Q5 | Confirm Kaggle ISLR data-use terms allow academic training use | Author | Before using Kaggle data for training |
-| Q6 | Does the community DAT wrapper deliver raw frames to JS on iOS with HSTN? | Mobile workstream | W1 spike |
+| Q6 | Does the community DAT wrapper deliver raw frames to JS on iOS with HSTN? **Partly answered (W2 source review):** v2.2.0 passes only frame metadata to JS. Images arrive only through `capturePhoto`, so the app captures photos in a loop. Still to measure on the hardware spike: photo-loop fps, and whether TTS audio plays through the glasses (R7) | Author (hardware spike) | Before W3 mobile work |
 
 **Decided (2026-11-07)**
 - Glasses: Oakley Meta HSTN (00TM). DAT lists HSTN as supported.
@@ -321,3 +321,7 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 - Inference: laptop server first, on-device as stretch.
 - Vocabulary: Kaggle ISLR 250 ∩ ASL Citizen, topped up from ASL Citizen frequency.
 - Final deadline: 2026-12-11.
+- Server port 8001 (8000 is taken by Docker/WSL on the dev laptop). Contract v1.1.1: adds a `401 unauthorized` response and mock-friendly response examples.
+- Data acquisition: `scripts/colab/glasssign_fetch_data.ipynb` pulls the ASL Citizen splits and only the vocabulary subset's videos (about 7.9k clips, using HTTP range requests rather than the full 45.9 GB zip) into the author's Google Drive. The Kaggle ISLR download is limited to the vocabulary files.
+- Compute: an HPC with L40S GPUs is available for training and evaluation, in addition to the local RTX 4060.
+- Landmarks: MediaPipe 0.10.21 with the legacy `solutions.holistic` API (Python 3.12). The server will reuse one warm Holistic instance instead of creating one per request, because per-request setup cost about 0.3 s against the O3 latency budget (planned for W3).
