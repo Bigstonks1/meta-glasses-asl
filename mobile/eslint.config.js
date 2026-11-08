@@ -5,6 +5,6 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*', 'android/*', 'ios/*', 'playwright-report/*', 'test-results/*', 'src/api/schema.d.ts'],
+    ignores: ['dist/*', 'android/*', 'ios/*', 'playwright-report*/*', 'test-results*/*', '.mock/*', 'src/api/schema.d.ts'],
   },
 ]);

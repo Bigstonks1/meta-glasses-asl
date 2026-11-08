@@ -1,0 +1,77 @@
+# The app on the emulator against the REAL FastAPI server on the host.
+# Start it first: `npm run real:api` (port 8001, backend dev-fake model), then
+#   maestro test .maestro/real-backend
+# Not in the default `maestro test .maestro` run (subfolders are skipped).
+appId: edu.boisestate.glasssign
+env:
+  METRO_URL: http%3A%2F%2F10.0.2.2%3A8092
+  SERVER_URL: http://10.0.2.2:8001
+---
+- runFlow: ../subflows/launch.yaml
+- tapOn:
+    id: "settings-button"
+- tapOn:
+    id: "server-url-input"
+- eraseText: 40
+- inputText: ${SERVER_URL}
+- tapOn: # the title; dismisses the keyboard without pressing back
+    id: "settings-title"
+- tapOn:
+    id: "test-connection"
+- extendedWaitUntil:
+    visible: "Connected in .*"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "save-settings"
+- tapOn:
+    id: "save-settings"
+- extendedWaitUntil:
+    visible: "Server ready"
+    timeout: 20000
+
+# Shapes in view: the server answers recognized or low_confidence (the stub's choice).
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- assertVisible: "Recognizing"
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible:
+      id: "result-status"
+    timeout: 20000
+- extendedWaitUntil:
+    visible:
+      id: "latency-line"
+      text: ".*server.*"
+    timeout: 10000
+
+# Lens covered: always no_hands, and the fallback phrase is shown.
+- tapOn:
+    id: "settings-button"
+- scrollUntilVisible:
+    element:
+      id: "mock-set-dark"
+- tapOn:
+    id: "mock-set-dark"
+- scrollUntilVisible:
+    element:
+      id: "save-settings"
+- tapOn:
+    id: "save-settings"
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible:
+      id: "result-status"
+      text: "No hands seen"
+    timeout: 20000
+- assertVisible:
+    id: "speak-text"
+    text: "Sorry, I didn't catch that."

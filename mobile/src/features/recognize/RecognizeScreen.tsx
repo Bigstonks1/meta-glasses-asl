@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { ApiClient, RecognitionResult } from '../../api/client';
+import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
 import { createSource } from '../../sources';
 import { SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
@@ -11,6 +11,7 @@ import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
 import type { Settings } from '../settings/settings';
 import { CameraPreview } from './CameraPreview';
+import { describeLatency } from './describeLatency';
 import { STATUS_LABEL, describeResult, percent } from './describeResult';
 import { MAX_WINDOW_MS } from './runRecognition';
 import { useRecognize } from './useRecognize';
@@ -33,7 +34,10 @@ const HEALTH_DOT: Record<HealthState, string> = {
 export function RecognizeScreen({ client, settings, sessionId, onOpenSettings }: Props) {
   const health = useHealth(client);
   const cameraRef = useRef<CameraView>(null);
-  const getSource = useCallback(() => createSource(settings.source, () => cameraRef.current), [settings.source]);
+  const getSource = useCallback(
+    () => createSource(settings.source, () => cameraRef.current, settings.mockSet),
+    [settings.source, settings.mockSet],
+  );
   const { state, toggle } = useRecognize(client, getSource, sessionId);
   const live = state.phase === 'capturing';
   const insets = useSafeAreaInsets();
@@ -76,7 +80,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings }:
         ) : state.phase === 'error' ? (
           <Hero lead="Couldn't get a result" hero={state.error ?? 'Something went wrong.'} small testID="error-text" />
         ) : state.phase === 'done' && state.result ? (
-          <Result key={state.result.request_id} result={state.result} />
+          <Result key={state.result.request_id} result={state.result} latency={state.latency} fps={state.fps} />
         ) : (
           <Hero lead="Tap Listen, then ask the signer for one sign." hero="Ready" />
         )}
@@ -143,7 +147,7 @@ function Capturing({ startedAt }: { startedAt: number }) {
   );
 }
 
-function Result({ result }: { result: RecognitionResult }) {
+function Result({ result, latency, fps }: { result: RecognitionResult; latency?: LatencyReport; fps?: number }) {
   const reduceMotion = useReduceMotion();
   const [opacity] = useState(() => new Animated.Value(0));
   useEffect(() => {
@@ -197,6 +201,12 @@ function Result({ result }: { result: RecognitionResult }) {
             </View>
           ))}
         </View>
+      ) : null}
+
+      {latency ? (
+        <Text testID="latency-line" style={styles.debug}>
+          {describeLatency(latency, result.timings, fps)}
+        </Text>
       ) : null}
     </View>
   );
@@ -275,6 +285,14 @@ const styles = StyleSheet.create({
   rowPct: { fontFamily: font.text, fontSize: size.body, fontWeight: '600', color: color.ink, fontVariant: ['tabular-nums'] },
   bar: { width: 96, height: 4, backgroundColor: color.rule },
   barFill: { height: 4, backgroundColor: color.ink },
+  debug: {
+    fontFamily: font.text,
+    fontSize: size.small,
+    lineHeight: 21,
+    color: color.muted,
+    fontVariant: ['tabular-nums'],
+    marginTop: space.m,
+  },
   footer: { paddingHorizontal: space.l, paddingBottom: space.l, gap: space.m },
   listen: {
     minHeight: touch.primary,

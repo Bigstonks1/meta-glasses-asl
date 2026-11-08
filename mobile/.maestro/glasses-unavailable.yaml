@@ -1,0 +1,28 @@
+# Builds without the DAT package (emulator, CI): picking the glasses says so, and Listen fails clearly.
+appId: edu.boisestate.glasssign
+env:
+  METRO_URL: http%3A%2F%2F10.0.2.2%3A8092
+---
+- runFlow: subflows/launch.yaml
+- tapOn:
+    id: "settings-button"
+- tapOn:
+    id: "source-glasses"
+- extendedWaitUntil:
+    visible: "The glasses camera is not part of this build.*"
+    timeout: 5000
+- assertNotVisible:
+    id: "connect-glasses"
+- scrollUntilVisible:
+    element:
+      id: "save-settings"
+- tapOn:
+    id: "save-settings"
+- tapOn:
+    id: "listen-button"
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible:
+      id: "error-text"
+      text: "The glasses camera is not part of this build.*"
+    timeout: 5000

@@ -7,6 +7,7 @@ const WEB_PORT = 8091;
 
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: 'real-backend.spec.ts', // see playwright.real.config.ts
   timeout: 60_000,
   expect: { timeout: 15_000 },
   retries: process.env.CI ? 1 : 0,

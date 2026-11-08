@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
-import type { ApiClient, RecognitionResult } from '../../api/client';
+import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
 import type { FrameSource } from '../../sources/types';
 import { speak } from '../tts/speak';
 import { runRecognition } from './runRecognition';
@@ -12,6 +12,9 @@ export type RecognizeState = {
   phase: Phase;
   result?: RecognitionResult;
   error?: string;
+  /** Client timestamps for `result`, once speech has started (debug line). */
+  latency?: LatencyReport;
+  fps?: number;
   /** Epoch ms when the current window opened (for the countdown). */
   startedAt?: number;
 };
@@ -49,6 +52,9 @@ export function useRecognize(client: ApiClient, getSource: () => FrameSource, se
       },
       stopRequested,
     )
+      .then(({ result, latency, fps }) =>
+        setState((s) => (s.result?.request_id === result.request_id ? { ...s, latency, fps } : s)),
+      )
       .catch((e: unknown) => {
         stopRef.current = null;
         setState({ phase: 'error', error: e instanceof Error ? e.message : String(e) });

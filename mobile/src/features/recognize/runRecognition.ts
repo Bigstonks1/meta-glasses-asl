@@ -30,6 +30,8 @@ export type RecognitionDeps = {
 export type RecognitionOutcome = {
   result: RecognitionResult;
   latency: LatencyReport;
+  /** Capture rate sent in the meta (measured for phone_camera). */
+  fps: number;
   /** Resolves when telemetry has been posted (or failed; failures are logged, not thrown). */
   telemetry: Promise<void>;
 };
@@ -107,7 +109,7 @@ export async function runRecognition(deps: RecognitionDeps, stopRequested: Promi
       console.warn('Latency telemetry failed:', e);
     });
 
-    return { result, latency, telemetry };
+    return { result, latency, fps: capture.fps, telemetry };
   } finally {
     await capture.cleanup?.();
   }
