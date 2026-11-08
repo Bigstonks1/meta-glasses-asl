@@ -38,9 +38,11 @@ conditions:
     motion: {rotation_deg: 4.0, shift: 0.04, smooth_s: 0.3}
   # Combined preset. PLACEHOLDER values until calibrated against real DAT stream stats (frame size,
   # fps and bitrate logged by the app). 360 / 15 fps match what the app uploads (<= 640 px, ~15 fps).
+  # Strengthened slightly after the author reviewed the preview (2026-11-07): between the mild and
+  # strong single-axis levels. fps stays 15 (the app's upload rate) until the glasses spike.
   glasses_like:
-    resolution: 360
+    resolution: 288
     fps: 15
-    crf: 30
-    viewpoint: {pitch_deg: [5, 20], scale: [0.7, 0.95], shift: 0.1}
-    motion: {rotation_deg: 2.0, shift: 0.02, smooth_s: 0.3}
+    crf: 34
+    viewpoint: {pitch_deg: [10, 25], scale: [0.65, 0.9], shift: 0.12}
+    motion: {rotation_deg: 3.0, shift: 0.03, smooth_s: 0.3}
