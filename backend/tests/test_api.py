@@ -166,3 +166,41 @@ def test_frames_never_written_to_disk(client, monkeypatch):
     big = [("frames", (f"{i}.jpg", b"\xff" * 1_500_000, "image/jpeg")) for i in range(8)]
     r = client.post("/v1/recognize/frames", files=[*meta_part().items(), *big])
     assert r.status_code == 400  # not decodable, but it was held in memory
+
+
+def test_serves_torchscript_model_from_artifact(tmp_path):
+    """A tiny TorchScript model generated here (weights are never committed)."""
+    import shutil
+
+    import pytest
+    import torch
+
+    from asl_ml.models import build_model, export_torchscript
+    from asl_ml.preprocess import load_keypoint_set
+
+    d = tmp_path / "tiny"
+    shutil.copytree(FIXTURE_MODEL, d)
+    cfg = json.loads((d / "config.json").read_text())
+    cfg.update(model_id="tiny-ts", architecture="transformer", num_frames=8)
+    (d / "config.json").write_text(json.dumps(cfg))
+    kps = load_keypoint_set(cfg["keypoint_set"])
+    torch.manual_seed(0)
+    model = build_model(
+        "transformer", kps, 6, 8, {"d_model": 16, "layers": 1, "heads": 2, "ff": 32}
+    )
+    export_torchscript(model, 8, kps.size, d / "model.pt")
+
+    client = TestClient(create_app(model_dir=str(d), api_key="", telemetry_log=tmp_path / "t"))
+    body = client.post("/v1/recognize/landmarks", json=landmarks_body(top_k=6)).json()
+    assert body["model_id"] == "tiny-ts"
+    assert sum(p["score"] for p in body["predictions"]) == pytest.approx(1.0, abs=1e-5)
+    assert body["timings"]["inference_ms"] > 0
+
+    export_torchscript(
+        build_model("transformer", kps, 5, 8, {"d_model": 16, "layers": 1}),
+        8,
+        kps.size,
+        d / "model.pt",
+    )
+    with pytest.raises(ValueError, match="5 classes"):
+        create_app(model_dir=str(d), api_key="", telemetry_log=tmp_path / "t")

@@ -1,7 +1,9 @@
 """FastAPI app implementing contracts/openapi.yaml.
 
 Env:
-  ASL_MODEL_DIR      model artifact dir (labels.json + config.json). Unset -> 503 model_not_loaded.
+  ASL_MODEL_DIR      model artifact dir (labels.json + config.json [+ model.pt]).
+                     Unset -> 503 model_not_loaded.
+  ASL_LANDMARKS      landmark extractor for /v1/recognize/frames: holistic (default) | stub.
   ASL_API_KEY        if set, every request must send a matching X-API-Key header.
   ASL_TELEMETRY_LOG  JSONL file for POST /v1/telemetry/latency (default: <repo>/data/telemetry/).
 """
@@ -23,7 +25,7 @@ from starlette.formparsers import MultiPartParser
 
 from asl_server import API_VERSION
 from asl_server.artifact import load_artifact
-from asl_server.inference import RecognitionService, StubLandmarkExtractor, load_classifier
+from asl_server.inference import EXTRACTORS, RecognitionService, load_classifier
 from asl_server.schemas import (
     ErrorCode,
     FramesMeta,
@@ -77,9 +79,13 @@ def create_app(
     model_dir: str | None = None,
     api_key: str | None = None,
     telemetry_log: str | Path | None = None,
+    landmarks: str | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
+    landmarks = landmarks or os.environ.get("ASL_LANDMARKS") or "holistic"
+    if landmarks not in EXTRACTORS:
+        raise ValueError(f"ASL_LANDMARKS must be one of {sorted(EXTRACTORS)}, got {landmarks!r}")
     telemetry_log = Path(
         telemetry_log or os.environ.get("ASL_TELEMETRY_LOG") or DEFAULT_TELEMETRY_LOG
     )
@@ -87,8 +93,10 @@ def create_app(
     service: RecognitionService | None = None
     if model_dir:
         artifact = load_artifact(model_dir)
-        service = RecognitionService(artifact, load_classifier(artifact), StubLandmarkExtractor())
-        log.info("loaded model %s from %s", artifact.info.model_id, model_dir)
+        service = RecognitionService(artifact, load_classifier(artifact), EXTRACTORS[landmarks]())
+        log.info(
+            "loaded model %s from %s (landmarks: %s)", artifact.info.model_id, model_dir, landmarks
+        )
     else:
         log.warning("ASL_MODEL_DIR not set: recognition endpoints will return 503")
 

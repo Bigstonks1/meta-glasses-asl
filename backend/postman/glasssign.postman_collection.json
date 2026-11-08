@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "GlassSign API (local stub)",
-    "description": "Requests and tests for contracts/openapi.yaml v1.1.1 against the local FastAPI server.\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.\n\nThe 'Bad API key (401)' request is skipped unless the environment's `apiKey` is set; start the server with the same `ASL_API_KEY` to exercise it.",
+    "name": "GlassSign API (local)",
+    "description": "Requests and tests for contracts/openapi.yaml v1.1.1 against the local FastAPI server (any model artifact; MediaPipe or stub landmarks).\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.\n\nThe 'Bad API key (401)' request is skipped unless the environment's `apiKey` is set; start the server with the same `ASL_API_KEY` to exercise it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -139,16 +139,26 @@
               "const resultSchema = {\"type\": \"object\", \"required\": [\"request_id\", \"status\", \"predictions\", \"speak_text\", \"model_id\", \"timings\"], \"properties\": {\"request_id\": {\"type\": \"string\"}, \"client_request_id\": {\"type\": \"string\"}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\", \"no_hands\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10, \"items\": {\"type\": \"object\", \"required\": [\"gloss_id\", \"gloss\", \"english\", \"score\"], \"properties\": {\"gloss_id\": {\"type\": \"integer\", \"minimum\": 0}, \"gloss\": {\"type\": \"string\"}, \"english\": {\"type\": \"string\"}, \"score\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}}}, \"speak_text\": {\"type\": \"string\"}, \"hands_detected_ratio\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"], \"properties\": {\"total_server_ms\": {\"type\": \"number\", \"minimum\": 0}}}}};",
               "pm.test(\"body is a RecognitionResult\", () => pm.response.to.have.jsonSchema(resultSchema));",
               "const b = pm.response.json();",
-              "pm.test(\"hands detected -> not no_hands\", () => pm.expect(b.status).to.be.oneOf([\"recognized\", \"low_confidence\"]));",
               "pm.test(\"client_request_id echoed\", () => pm.expect(b.client_request_id).to.eql(\"postman-frames\"));",
-              "pm.test(\"top_k respected\", () => pm.expect(b.predictions.length).to.eql(3));",
-              "pm.test(\"predictions sorted desc\", () => { const s = b.predictions.map(p => p.score); pm.expect(s).to.eql([...s].sort((x, y) => y - x)); });",
-              "pm.test(\"status matches threshold\", () => {",
-              "  const tau = Number(pm.collectionVariables.get(\"threshold\"));",
-              "  pm.expect(b.status).to.eql(b.predictions[0].score >= tau ? \"recognized\" : \"low_confidence\");",
-              "  pm.expect(b.speak_text).to.eql(b.status === \"recognized\" ? b.predictions[0].english : \"Sorry, I didn't catch that.\");",
-              "});",
-              "pm.test(\"stage timings present\", () => [\"decode_ms\", \"landmarks_ms\", \"inference_ms\", \"total_server_ms\"].forEach(k => pm.expect(b.timings).to.have.property(k)));",
+              "// Real Holistic (default) finds no hands in solid-color frames; ASL_LANDMARKS=stub reports hands.",
+              "if (b.hands_detected_ratio < 0.2) {",
+              "  pm.test(\"no hands -> no_hands with fallback\", () => {",
+              "    pm.expect(b.status).to.eql(\"no_hands\");",
+              "    pm.expect(b.predictions).to.eql([]);",
+              "    pm.expect(b.speak_text).to.eql(\"Sorry, I didn't catch that.\");",
+              "  });",
+              "  pm.test(\"stage timings present\", () => [\"decode_ms\", \"landmarks_ms\", \"total_server_ms\"].forEach(k => pm.expect(b.timings).to.have.property(k)));",
+              "} else {",
+              "  pm.test(\"hands detected -> not no_hands\", () => pm.expect(b.status).to.be.oneOf([\"recognized\", \"low_confidence\"]));",
+              "  pm.test(\"top_k respected\", () => pm.expect(b.predictions.length).to.eql(3));",
+              "  pm.test(\"predictions sorted desc\", () => { const s = b.predictions.map(p => p.score); pm.expect(s).to.eql([...s].sort((x, y) => y - x)); });",
+              "  pm.test(\"status matches threshold\", () => {",
+              "    const tau = Number(pm.collectionVariables.get(\"threshold\"));",
+              "    pm.expect(b.status).to.eql(b.predictions[0].score >= tau ? \"recognized\" : \"low_confidence\");",
+              "    pm.expect(b.speak_text).to.eql(b.status === \"recognized\" ? b.predictions[0].english : \"Sorry, I didn't catch that.\");",
+              "  });",
+              "  pm.test(\"stage timings present\", () => [\"decode_ms\", \"landmarks_ms\", \"inference_ms\", \"total_server_ms\"].forEach(k => pm.expect(b.timings).to.have.property(k)));",
+              "}",
               "pm.collectionVariables.set(\"lastRequestId\", b.request_id);"
             ]
           }
@@ -168,7 +178,7 @@
             "frames"
           ]
         },
-        "description": "12 synthetic solid-orange JPEGs (stub extractor treats non-black frames as having hands).",
+        "description": "12 synthetic solid-orange JPEGs. With the default MediaPipe extractor this returns no_hands (nobody in the frame); with ASL_LANDMARKS=stub (non-black = hands) it returns predictions. The tests check whichever case the server reports.",
         "body": {
           "mode": "formdata",
           "formdata": [
