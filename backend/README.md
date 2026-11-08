@@ -69,6 +69,31 @@ level, or the glasses set with its own labels CSV) and writes
 `artifacts/eval/<model_id>/results.{md,csv}`: top-1/top-5 with 95% bootstrap CIs, coverage and
 accuracy at τ. τ is only ever selected on the val split.
 
+### Degradations (PRD §8.3, E2/E3)
+
+`configs/degradations.yaml` defines the conditions: resolution (`res720/480/360`), H.264 CRF
+(`crf23/30/36/42`), frame rate (`fps15/10`), viewpoint (`view_mild/strong`: perspective tilt as seen
+from eye height plus random zoom/offset), head motion (`motion_mild/strong`), and the combined
+`glasses_like` preset (placeholder values until calibrated from real DAT stream stats).
+`asl_ml.degrade` decodes each clip, degrades it in memory and runs the same Holistic extraction
+as `asl_ml.extract`, writing `landmarks/asl_citizen/<condition>/`. No degraded videos are stored
+(add `--save-videos DIR` to look at them). Deterministic per (seed, condition, clip), resumable,
+multiprocess. ffmpeg comes from PATH, else from the `imageio-ffmpeg` wheel.
+
+```bash
+# E2: degrade the TEST split (all conditions; ~14 re-extractions, run it unattended)
+uv run python -m asl_ml.degrade --vocab configs/vocab_250.json --condition all --workers 8
+# Spot-check first: a few clips of one condition, with videos to look at
+uv run python -m asl_ml.degrade --vocab configs/vocab_250.json --condition glasses_like \
+    --limit 5 --save-videos ../data/degraded_preview
+# One table: clean + every degraded condition that has landmarks, with deltas vs clean
+uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl-v1 \
+    --condition clean=landmarks/asl_citizen/clean --degradations
+```
+
+`evaluate` adds, per condition, the change vs `clean` in percentage points with a 95% paired
+bootstrap CI over the clips both conditions have (`--reference` picks another baseline).
+
 Dry run without real data: `uv run python -m asl_ml.synthetic --out /tmp/synth` writes the same
 layout with synthetic landmarks plus a tiny `train.yaml`; then
 `uv run python -m asl_ml.train --config /tmp/synth/train.yaml --data-root /tmp/synth`.
