@@ -118,6 +118,10 @@ uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl
     --condition clean=landmarks/asl_citizen/clean --degradations
 ```
 
+Watch a running degrade job: `uv run python -m asl_ml.progress` (matplotlib window, refreshes
+every 10 s: per-condition clips done / expected, mean hand-frame ratio vs clean on the same clips,
+overall ETA; `--once` prints a text table).
+
 `evaluate` adds, per condition, the change vs `clean` in percentage points with a 95% paired
 bootstrap CI over the clips both conditions have (`--reference` picks another baseline).
 
