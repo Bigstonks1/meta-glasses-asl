@@ -80,8 +80,18 @@ def _render(frame, xyz_t, conns, w, h):
 
 
 def _newest(d: Path) -> Path | None:
-    files = list(d.glob("*.npz"))
-    return max(files, key=lambda p: p.stat().st_mtime) if files else None
+    """Newest finished clip; skips the extractor's in-progress *.tmp.npz files."""
+    best, best_t = None, -1.0
+    for f in d.glob("*.npz"):
+        if f.name.endswith(".tmp.npz"):
+            continue
+        try:
+            t = f.stat().st_mtime
+        except FileNotFoundError:  # renamed or removed between glob and stat
+            continue
+        if t > best_t:
+            best, best_t = f, t
+    return best
 
 
 def main(argv=None) -> None:
@@ -143,7 +153,7 @@ def main(argv=None) -> None:
         h, w = frame.shape[:2]
         _render(frame, lm.xyz[idx], conns, w, h)
         if i == 0:  # recount once per replay, not every frame
-            done = len(list(a.dir.glob("*.npz")))
+            done = sum(1 for f in a.dir.glob("*.npz") if not f.name.endswith(".tmp.npz"))
         hands = float(np.mean(lm.hands_detected())) if len(lm) else 0.0
         gloss = current.stem.split("-", 1)[-1]
         lines = [
