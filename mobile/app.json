@@ -24,7 +24,10 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "edu.boisestate.glasssign"
+      "package": "edu.boisestate.glasssign",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -48,6 +51,12 @@
         }
       ]
     ],
-    "scheme": "glasssign"
+    "scheme": "glasssign",
+    "extra": {
+      "eas": {
+        "projectId": "5dbe2b57-70e8-44b6-9f1e-987c22398578"
+      }
+    },
+    "owner": "jasondo"
   }
 }
