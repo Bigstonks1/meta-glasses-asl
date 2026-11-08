@@ -11,7 +11,7 @@ from helpers import frames_files, meta_part
 from openapi_core.testing import MockRequest, MockResponse
 from test_contract import HOST, SPEC
 
-from asl_ml import evaluate, extract, landmarks, train
+from asl_ml import evaluate, extract, holistic, landmarks, train
 from asl_ml.synthetic import make_dataset, synth_clip
 from asl_server.main import create_app
 
@@ -50,6 +50,26 @@ def test_extract_cli_on_generated_video_is_resumable(tmp_path, capsys):
     assert "2 already done, 0 to extract" in capsys.readouterr().out
 
 
+def test_warm_holistic_matches_fresh_graph_after_another_clip():
+    def clip(n, offset):
+        frames = []
+        for i in range(n):
+            img = np.full((120, 160, 3), 90, np.uint8)
+            cv2.circle(img, (40 + offset + 3 * i, 60), 20, (210, 170, 140), -1)
+            frames.append(img)
+        return frames, [i * 66 for i in range(n)]
+
+    warm = holistic.WarmHolistic()
+    try:
+        warm.extract(*clip(10, 0))
+        got = warm.extract(*clip(8, 30))
+    finally:
+        warm.close()
+    want = holistic.extract(*clip(8, 30))
+    np.testing.assert_array_equal(got.xyz, want.xyz)
+    np.testing.assert_array_equal(got.t_ms, want.t_ms)
+
+
 def test_server_real_holistic_on_synthetic_frames(tmp_path):
     from helpers import FIXTURE_MODEL
 
@@ -61,8 +81,9 @@ def test_server_real_holistic_on_synthetic_frames(tmp_path):
             landmarks="holistic",
         )
     )
-    resp = client.post("/v1/recognize/frames", files=[*meta_part().items(), *frames_files(10)])
-    assert resp.status_code == 200, resp.text
+    for _ in range(2):  # the second request reuses the warm graph
+        resp = client.post("/v1/recognize/frames", files=[*meta_part().items(), *frames_files(10)])
+        assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["status"] == "no_hands" and body["hands_detected_ratio"] == 0.0
     assert body["timings"]["landmarks_ms"] > 0
@@ -155,3 +176,61 @@ def test_train_eval_serve_synthetic(tmp_path):
     assert body["model_id"] == "synthetic-transformer" and len(body["predictions"]) == 3
     assert body["status"] in ("recognized", "low_confidence")
     assert body["hands_detected_ratio"] == 1.0
+
+
+def test_degrade_extract_evaluate_synthetic(tmp_path, capsys):
+    """E2 plumbing: synthetic videos -> degrade (streamed into extraction) -> evaluate."""
+    import csv as csv_mod
+
+    from asl_ml import degrade
+
+    data = make_dataset(tmp_path / "data", clips_per_class=2)
+    art = tmp_path / "artifacts"
+    train.main(
+        [
+            *("--config", str(data / "train.yaml"), "--data-root", str(data)),
+            *("--artifacts-root", str(art), "--device", "cpu", "--epochs", "2"),
+        ]
+    )
+    videos = data / "asl_citizen/videos"
+    videos.mkdir()
+    with open(data / "asl_citizen/splits/test.csv", encoding="utf-8") as f:
+        test_videos = [row["Video file"] for row in csv_mod.DictReader(f)][:4]
+    for name in test_videos:
+        write_video(videos / name)
+
+    lm_root = data / "landmarks/asl_citizen"
+    args = [
+        *("--videos", str(videos), "--out-root", str(lm_root), "--vocab", str(data / "vocab.json")),
+        *("--splits-dir", str(data / "asl_citizen/splits"), "--split", "test"),
+        *("--condition", "fps10", "--condition", "crf36", "--workers", "2"),
+        *("--save-videos", str(tmp_path / "degraded")),
+    ]
+    degrade.main(args)
+    stem = test_videos[0].removesuffix(".mp4")
+    lm, fps = landmarks.load_npz(lm_root / "fps10" / f"{stem}.npz")
+    assert fps == 10.0 and len(lm) == 8  # 12 frames at 15 fps -> 8 at 10 fps
+    assert len(landmarks.load_npz(lm_root / "crf36" / f"{stem}.npz")[0]) == 12
+    cap = cv2.VideoCapture(str(tmp_path / "degraded/fps10" / test_videos[0]))
+    assert cap.get(cv2.CAP_PROP_FPS) == pytest.approx(10) and cap.get(cv2.CAP_PROP_FRAME_COUNT) == 8
+    cap.release()
+    degrade.main(args)
+    assert "8 already done, 0 to extract" in capsys.readouterr().out
+
+    model_dir = art / "models/synthetic-transformer"
+    evaluate.main(
+        [
+            *("--model-dir", str(model_dir), "--data-root", str(data)),
+            *("--artifacts-root", str(art), "--device", "cpu"),
+            *("--condition", "clean=landmarks/asl_citizen/clean", "--degradations"),
+        ]
+    )
+    with open(art / "eval/synthetic-transformer/results.csv", encoding="utf-8") as f:
+        rows = {r["condition"]: r for r in csv_mod.DictReader(f)}
+    assert list(rows) == ["clean", "crf36", "fps10"]
+    assert rows["clean"]["n"] == "12" and rows["fps10"]["n"] == "4"
+    assert float(rows["clean"]["d_top1"]) == 0.0
+    d = float(rows["fps10"]["d_top1"])  # paired over the 4 clips both conditions have
+    assert -1 <= float(rows["fps10"]["d_top1_lo"]) <= d <= float(rows["fps10"]["d_top1_hi"]) <= 1
+    md = (art / "eval/synthetic-transformer/results.md").read_text(encoding="utf-8")
+    assert "Delta top-1" in md and "| fps10 | 4 |" in md

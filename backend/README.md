@@ -23,11 +23,27 @@ ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app 
 | `ASL_LANDMARKS` | `holistic` (default, real MediaPipe) or `stub` (fast fake: non-black frames "have hands"). |
 | `ASL_API_KEY` | If set, every request needs a matching `X-API-Key` header (else 401 `unauthorized`). |
 | `ASL_TELEMETRY_LOG` | JSONL file for `POST /v1/telemetry/latency`. Default: `<repo>/data/telemetry/latency.jsonl` (gitignored). |
+| `ASL_SERVER_TIMINGS_LOG` | JSONL of per-request server stage timings keyed by `request_id` (no frames or landmarks). Default: `server_timings.jsonl` next to the telemetry log. |
+| `ASL_CORS_ORIGINS` | Comma-separated browser origins allowed by CORS (no credentials). Default: Expo web dev, `http://localhost:8091,http://127.0.0.1:8091`. `*` allows any origin; empty disables CORS. Preflights are answered before the API-key check. |
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
 keypoint sets are defined in `configs/keypoint_sets.yaml`. Uploaded frames are decoded in memory
-only and never written to disk. Each request runs a fresh Holistic graph (~0.3 s setup on the dev
-laptop; the first request after startup is slower while MediaPipe loads).
+only and never written to disk. The server builds one Holistic graph at startup and reuses it,
+feeding a blank frame before each clip to drop tracking state (`asl_ml.holistic.WarmHolistic`);
+requests are serialized on it. On the dev laptop (CPU, 30 frames of 640x480) this cut
+`landmarks_ms` from ~1045 ms to ~780 ms per request, and the first request no longer pays the
+~1.3 s model load. The batch extractor still uses a fresh graph per clip (the reference).
+
+## Latency report (PRD §10.1, O3)
+
+After live trials (the app posts telemetry after every recognition):
+
+```bash
+uv run python -m asl_server.latency --source glasses --out ../artifacts/latency.md
+```
+
+It joins the telemetry with the server timings on `request_id` and prints median/p90 of
+`tts_start - capture_end` plus each client and server stage (network = round trip - server total).
 
 ## ML pipeline (once the data is downloaded)
 
@@ -55,6 +71,9 @@ uv run python -m asl_ml.extract --vocab configs/vocab_250.json --workers 8
 uv run python -m asl_ml.train --config configs/train_stgcn.yaml
 uv run python -m asl_ml.train --config configs/train_transformer.yaml
 uv run python -m asl_ml.train --config configs/train_transformer_aug.yaml
+# E3 video-level: also trains on degraded TRAIN-split landmarks (see the config header for the
+# asl_ml.degrade --split train command that creates them)
+uv run python -m asl_ml.train --config configs/train_transformer_vidaug.yaml
 # 4. Evaluate on the test signers; pick tau on val for 90% precision and store it in config.json.
 uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl-v1 \
     --condition clean=landmarks/asl_citizen/clean --select-threshold 0.90 --write-threshold
@@ -64,6 +83,31 @@ uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl
 level, or the glasses set with its own labels CSV) and writes
 `artifacts/eval/<model_id>/results.{md,csv}`: top-1/top-5 with 95% bootstrap CIs, coverage and
 accuracy at τ. τ is only ever selected on the val split.
+
+### Degradations (PRD §8.3, E2/E3)
+
+`configs/degradations.yaml` defines the conditions: resolution (`res720/480/360`), H.264 CRF
+(`crf23/30/36/42`), frame rate (`fps15/10`), viewpoint (`view_mild/strong`: perspective tilt as seen
+from eye height plus random zoom/offset), head motion (`motion_mild/strong`), and the combined
+`glasses_like` preset (placeholder values until calibrated from real DAT stream stats).
+`asl_ml.degrade` decodes each clip, degrades it in memory and runs the same Holistic extraction
+as `asl_ml.extract`, writing `landmarks/asl_citizen/<condition>/`. No degraded videos are stored
+(add `--save-videos DIR` to look at them). Deterministic per (seed, condition, clip), resumable,
+multiprocess. ffmpeg comes from PATH, else from the `imageio-ffmpeg` wheel.
+
+```bash
+# E2: degrade the TEST split (all conditions; ~14 re-extractions, run it unattended)
+uv run python -m asl_ml.degrade --vocab configs/vocab_250.json --condition all --workers 8
+# Spot-check first: a few clips of one condition, with videos to look at
+uv run python -m asl_ml.degrade --vocab configs/vocab_250.json --condition glasses_like \
+    --limit 5 --save-videos ../data/degraded_preview
+# One table: clean + every degraded condition that has landmarks, with deltas vs clean
+uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl-v1 \
+    --condition clean=landmarks/asl_citizen/clean --degradations
+```
+
+`evaluate` adds, per condition, the change vs `clean` in percentage points with a 95% paired
+bootstrap CI over the clips both conditions have (`--reference` picks another baseline).
 
 Dry run without real data: `uv run python -m asl_ml.synthetic --out /tmp/synth` writes the same
 layout with synthetic landmarks plus a tiny `train.yaml`; then
@@ -79,12 +123,17 @@ Training and eval only need the landmark cache and the split CSVs (no videos, no
    (keep it in your private space: the ASL Citizen license forbids redistribution).
 3. `sbatch --export=ALL,CONFIG=configs/train_transformer.yaml hpc/train.sbatch`
    (edit partition/GRES/paths at the top of `hpc/train.sbatch` first). It stages the data to
-   node-local scratch, trains with `--device cuda`, and evaluates.
+   node-local scratch, trains with `--device cuda`, and evaluates on clean plus every degraded
+   condition present under `landmarks/asl_citizen/`.
 4. Retrieve the artifact: `rsync -a hpc:~/meta-glasses-asl/artifacts/models/<model_id> artifacts/models/`.
 
 Paths are all overridable (`ASL_DATA_ROOT`, `ASL_ARTIFACTS_ROOT`, `--data-root`, `--artifacts-root`).
 If you run `asl_ml.extract` on the cluster and `import cv2` fails with `libGL.so.1`, load your
 site's mesa/OpenGL module.
+
+Degradation (needs the videos and MediaPipe, CPU only) can run on the laptop or on a CPU node with
+`hpc/degrade.sbatch` (`CONDITIONS`, `SPLITS` env vars; see its header). Rsync the resulting
+`landmarks/asl_citizen/<condition>/` dirs to the training data dir before `train.sbatch`.
 
 ## Tests and lint
 
@@ -102,6 +151,8 @@ serves. All test data is synthetic and generated at test time; no weights are co
 
 `postman/glasssign.postman_collection.json` (one request per endpoint plus negative cases, with `pm.test`
 assertions) and `postman/local.postman_environment.json` (`baseUrl`, optional secret `apiKey`).
+Health and `CORS preflight (Expo web)` check the CORS headers for `webOrigin` (collection
+variable, default `http://localhost:8091`); the preflight is sent without a key, as browsers do.
 Frame requests upload synthetic solid-color JPEGs from `postman/frames/`. They work with any
 artifact and either extractor (with real MediaPipe the solid-color frames return `no_hands`).
 

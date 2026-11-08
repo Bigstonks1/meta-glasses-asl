@@ -5,12 +5,17 @@
         --condition crf36=landmarks/asl_citizen/crf36 \\
         --condition glasses=landmarks/glasses,glasses/labels.csv \\
         --select-threshold 0.90 [--write-threshold]
+    # E2: clean + every condition of configs/degradations.yaml that has landmarks
+    uv run python -m asl_ml.evaluate --model-dir artifacts/models/<id> \\
+        --condition clean=landmarks/asl_citizen/clean --degradations
 
 A condition is NAME=LANDMARKS_DIR[,SPLIT_CSV]; relative paths are under the data root and the
 split CSV defaults to asl_citizen/splits/test.csv (unseen test signers). --select-threshold P
 picks tau on the VAL split (clean landmarks, asl_citizen/splits/val.csv) as the lowest score
 threshold whose accepted predictions reach precision P, and reports its coverage there and on
-every condition. Writes <artifacts>/eval/<model_id>/results.{md,csv} (+ threshold.json).
+every condition. Each condition also gets its change vs the reference condition (default
+"clean"), in percentage points, computed on the clips both conditions have, with a 95% paired
+bootstrap CI. Writes <artifacts>/eval/<model_id>/results.{md,csv} (+ threshold.json).
 It evaluates the exported TorchScript model with the same preprocessing the server uses.
 """
 
@@ -21,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import yaml
 
 from asl_ml.data import (
     artifacts_root,
@@ -31,10 +37,11 @@ from asl_ml.data import (
     read_split,
 )
 from asl_ml.landmarks import load_npz
-from asl_ml.preprocess import load_keypoint_set, preprocess
+from asl_ml.preprocess import CONFIGS_DIR, load_keypoint_set, preprocess
 from asl_ml.train import pick_device
 
 N_BOOT = 1000
+DEGRADATIONS_CONFIG = CONFIGS_DIR / "degradations.yaml"
 
 
 def predict_probs(model, cfg: dict, paths: list[Path], device, batch_size: int = 64) -> np.ndarray:
@@ -68,6 +75,16 @@ def bootstrap_ci(correct: np.ndarray, seed: int = 0) -> tuple[float, float]:
     return float(lo), float(hi)
 
 
+def paired_delta(a: dict[str, bool], b: dict[str, bool], seed: int = 0):
+    """mean(b - a) over common clips, with a 95% paired bootstrap CI. Returns (delta, lo, hi)."""
+    common = sorted(a.keys() & b.keys())
+    if not common:
+        return float("nan"), float("nan"), float("nan")
+    d = np.array([float(b[k]) - float(a[k]) for k in common])
+    lo, hi = bootstrap_ci(d, seed)
+    return float(d.mean()), lo, hi
+
+
 def select_threshold(top1: np.ndarray, correct: np.ndarray, target_precision: float):
     """Lowest tau (among observed top-1 scores) whose accepted set has precision >= target.
     Returns (tau, precision, coverage); tau = 1.0 with coverage 0 if no threshold reaches it."""
@@ -95,7 +112,18 @@ def main(argv=None) -> None:
     p.add_argument(
         "--vocab", type=Path, default=None, help="vocab JSON (default: the copy in the model dir)"
     )
-    p.add_argument("--condition", action="append", required=True, metavar="NAME=DIR[,CSV]")
+    p.add_argument("--condition", action="append", default=[], metavar="NAME=DIR[,CSV]")
+    p.add_argument(
+        "--degradations",
+        nargs="?",
+        const=DEGRADATIONS_CONFIG,
+        type=Path,
+        default=None,
+        metavar="YAML",
+        help="also evaluate NAME=landmarks/asl_citizen/NAME for every condition in this config "
+        "(default configs/degradations.yaml) whose landmarks exist",
+    )
+    p.add_argument("--reference", default="clean", help="condition the deltas are relative to")
     p.add_argument("--data-root", type=Path, default=None)
     p.add_argument("--artifacts-root", type=Path, default=None)
     p.add_argument("--out", type=Path, default=None, help="default: <artifacts>/eval/<model_id>")
@@ -111,6 +139,15 @@ def main(argv=None) -> None:
     a = p.parse_args(argv)
 
     root = data_root(a.data_root)
+    if a.degradations:
+        conds = yaml.safe_load(a.degradations.read_text(encoding="utf-8"))["conditions"]
+        a.condition += [
+            f"{n}=landmarks/asl_citizen/{n}"
+            for n in conds
+            if (root / "landmarks/asl_citizen" / n).is_dir()
+        ]
+    if not a.condition:
+        p.error("give at least one --condition (or --degradations)")
     device = pick_device(a.device)
     cfg = json.loads((a.model_dir / "config.json").read_text(encoding="utf-8"))
     labels = json.loads((a.model_dir / "labels.json").read_text(encoding="utf-8"))
@@ -126,13 +163,13 @@ def main(argv=None) -> None:
         items, missing = build_items(read_split(split_csv), lm_dir, g2l)
         probs = predict_probs(model, cfg, [it.path for it in items], device)
         y = np.array([it.label for it in items], np.int64)
-        return probs, y, missing
+        return probs, y, missing, [it.path.stem for it in items]
 
     tau = cfg["confidence_threshold"]
     tau_note = f"tau = {tau:.4f} from config.json"
     thr = None
     if a.select_threshold is not None:
-        probs, y, _ = run(resolve(a.val_landmarks, root), resolve(a.val_csv, root))
+        probs, y, _, _ = run(resolve(a.val_landmarks, root), resolve(a.val_csv, root))
         t, prec, cov = select_threshold(probs.max(1), topk_correct(probs, y, 1), a.select_threshold)
         thr = {
             "target_precision": a.select_threshold,
@@ -157,7 +194,7 @@ def main(argv=None) -> None:
     for spec in a.condition:
         name, _, rest = spec.partition("=")
         lm_dir, _, split_csv = rest.partition(",")
-        probs, y, missing = run(
+        probs, y, missing, stems = run(
             resolve(lm_dir, root), resolve(split_csv or "asl_citizen/splits/test.csv", root)
         )
         c1, c5 = topk_correct(probs, y, 1), topk_correct(probs, y, 5)
@@ -173,16 +210,34 @@ def main(argv=None) -> None:
                 "top5_ci": bootstrap_ci(c5),
                 "coverage": accepted.mean() if len(y) else float("nan"),
                 "selective_acc": c1[accepted].mean() if accepted.any() else float("nan"),
+                "per_clip": {
+                    k: dict(zip(stems, c, strict=True)) for k, c in (("1", c1), ("5", c5))
+                },
             }
         )
+    ref = next((r for r in rows if r["condition"] == a.reference), None)
+    for r in rows:
+        for k in ("1", "5"):
+            r[f"d_top{k}"] = (
+                paired_delta(ref["per_clip"][k], r["per_clip"][k])
+                if ref is not None
+                else (float("nan"),) * 3
+            )
 
-    write_tables(out, cfg["model_id"], rows, tau_note)
+    write_tables(out, cfg["model_id"], rows, tau_note, a.reference)
     print((out / "results.md").read_text(encoding="utf-8"))
 
 
-def write_tables(out: Path, model_id: str, rows: list[dict], tau_note: str) -> None:
+def write_tables(
+    out: Path, model_id: str, rows: list[dict], tau_note: str, reference: str = "clean"
+) -> None:
     def pct(x):
         return "n/a" if x != x else f"{100 * x:.2f}"
+
+    def delta(d):
+        if d[0] != d[0]:
+            return "n/a"
+        return f"{100 * d[0]:+.2f} ({100 * d[1]:+.2f} to {100 * d[2]:+.2f})"
 
     with open(out / "results.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -199,6 +254,12 @@ def write_tables(out: Path, model_id: str, rows: list[dict], tau_note: str) -> N
                 "top5_hi",
                 "coverage",
                 "selective_acc",
+                "d_top1",
+                "d_top1_lo",
+                "d_top1_hi",
+                "d_top5",
+                "d_top5_lo",
+                "d_top5_hi",
             ]
         )
         for r in rows:
@@ -213,6 +274,8 @@ def write_tables(out: Path, model_id: str, rows: list[dict], tau_note: str) -> N
                     *r["top5_ci"],
                     r["coverage"],
                     r["selective_acc"],
+                    *r["d_top1"],
+                    *r["d_top5"],
                 ]
             )
     lines = [
@@ -220,14 +283,18 @@ def write_tables(out: Path, model_id: str, rows: list[dict], tau_note: str) -> N
         "",
         f"Top-k accuracy (%) with 95% bootstrap CIs ({N_BOOT} clip-level resamples). {tau_note}.",
         "",
-        "| Condition | n | Top-1 | 95% CI | Top-5 | 95% CI | Coverage @tau | Acc. @tau |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        f"Delta: percentage points vs `{reference}` on the clips both have (95% paired bootstrap).",
+        "",
+        "| Condition | n | Top-1 | 95% CI | Top-5 | 95% CI | Coverage @tau | Acc. @tau "
+        "| Delta top-1 | Delta top-5 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in rows:
         lines.append(
             f"| {r['condition']} | {r['n']} | {pct(r['top1'])} | {pct(r['top1_ci'][0])}-"
             f"{pct(r['top1_ci'][1])} | {pct(r['top5'])} | {pct(r['top5_ci'][0])}-"
-            f"{pct(r['top5_ci'][1])} | {pct(r['coverage'])} | {pct(r['selective_acc'])} |"
+            f"{pct(r['top5_ci'][1])} | {pct(r['coverage'])} | {pct(r['selective_acc'])} | "
+            f"{delta(r['d_top1'])} | {delta(r['d_top5'])} |"
         )
     if any(r["missing"] for r in rows):
         lines += [

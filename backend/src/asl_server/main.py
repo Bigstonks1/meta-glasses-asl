@@ -6,19 +6,28 @@ Env:
   ASL_LANDMARKS      landmark extractor for /v1/recognize/frames: holistic (default) | stub.
   ASL_API_KEY        if set, every request must send a matching X-API-Key header.
   ASL_TELEMETRY_LOG  JSONL file for POST /v1/telemetry/latency (default: <repo>/data/telemetry/).
+  ASL_SERVER_TIMINGS_LOG  JSONL of per-request server stage timings, keyed by request_id
+                     (default: server_timings.jsonl next to the telemetry log). No frames or
+                     landmarks. Joined with the telemetry by `python -m asl_server.latency`.
+  ASL_CORS_ORIGINS   comma-separated browser origins allowed by CORS (default: Expo web dev on
+                     localhost/127.0.0.1:8091). "*" allows any origin; empty disables CORS.
 """
 
 import json
 import logging
 import os
 import secrets
+import threading
+import time
 import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
@@ -47,6 +56,8 @@ MAX_BODY_BYTES = 32 * 1024 * 1024
 # frames are always held in memory (privacy rule: never write raw frames to disk).
 MultiPartParser.spool_max_size = MAX_BODY_BYTES
 
+# Expo web dev server (mobile/ Playwright suite). No cookies are used, so no credentials.
+DEFAULT_CORS_ORIGINS = "http://localhost:8091,http://127.0.0.1:8091"
 DEFAULT_TELEMETRY_LOG = Path(__file__).resolve().parents[3] / "data/telemetry/latency.jsonl"
 
 
@@ -80,6 +91,8 @@ def create_app(
     api_key: str | None = None,
     telemetry_log: str | Path | None = None,
     landmarks: str | None = None,
+    cors_origins: str | None = None,
+    timings_log: str | Path | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
@@ -89,6 +102,15 @@ def create_app(
     telemetry_log = Path(
         telemetry_log or os.environ.get("ASL_TELEMETRY_LOG") or DEFAULT_TELEMETRY_LOG
     )
+    timings_log = Path(
+        timings_log
+        or os.environ.get("ASL_SERVER_TIMINGS_LOG")
+        or telemetry_log.parent / "server_timings.jsonl"
+    )
+    timings_lock = threading.Lock()
+    if cors_origins is None:
+        cors_origins = os.environ.get("ASL_CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
+    origins = [o.strip() for o in cors_origins.split(",") if o.strip()]
 
     service: RecognitionService | None = None
     if model_dir:
@@ -116,6 +138,16 @@ def create_app(
         if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
             return _error(request, 413, "payload_too_large", "Request body too large")
         return await call_next(request)
+
+    # Added last = outermost: answers preflights before the API-key check (browsers never send
+    # X-API-Key on a preflight) and adds CORS headers to error responses too.
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type", "X-API-Key"],
+        )
 
     @app.exception_handler(APIError)
     async def api_error(request: Request, exc: APIError):
@@ -191,7 +223,8 @@ def create_app(
             raise APIError(400, "bad_request", "frame_timestamps_ms length != number of frames")
 
         try:
-            result = svc.recognize_frames(blobs, timestamps, meta.top_k)
+            # Off the event loop: MediaPipe takes ~0.5-1 s, and /v1/health should stay responsive.
+            result = await run_in_threadpool(svc.recognize_frames, blobs, timestamps, meta.top_k)
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
         return _finish(request, result, meta.client_request_id)
@@ -221,6 +254,19 @@ def create_app(
         result = result.model_copy(
             update={"request_id": request.state.request_id, "client_request_id": client_request_id}
         )
+        record = {
+            "request_id": result.request_id,
+            "client_request_id": client_request_id,
+            "ts_ms_epoch": round(time.time() * 1000),
+            "path": request.url.path,
+            "status": result.status,
+            "model_id": result.model_id,
+            **result.timings.model_dump(exclude_none=True),
+        }
+        with timings_lock:
+            timings_log.parent.mkdir(parents=True, exist_ok=True)
+            with timings_log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
         log.info(
             "recognize %s status=%s timings=%s",
             result.request_id,

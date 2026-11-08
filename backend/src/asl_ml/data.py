@@ -132,20 +132,46 @@ def build_items(
 
 class LandmarkDataset:
     """torch-style Dataset: (x (num_frames, K, 2) float32, label). Clips are loaded once and
-    kept in memory as selected, normalized keypoints (~40 KB per clip)."""
+    kept in memory as selected, normalized keypoints (~40 KB per clip).
+
+    Video-level augmentation (E3): with alternate_dirs (landmark caches of degraded versions of
+    the same clips, from asl_ml.degrade), each sample is, with probability p_alternate, replaced
+    by one of the degraded versions that exist for that clip, chosen uniformly. Alternates are
+    kept as float16 to halve their memory."""
 
     def __init__(
-        self, items: list[Item], kps: KeypointSet, normalization: str, num_frames: int, augment=None
+        self,
+        items: list[Item],
+        kps: KeypointSet,
+        normalization: str,
+        num_frames: int,
+        augment=None,
+        alternate_dirs: list[Path] | None = None,
+        p_alternate: float = 0.0,
+        seed: int | None = None,
     ):
         self.items, self.kps, self.num_frames, self.augment = items, kps, num_frames, augment
         self.clips = [select(load_npz(it.path)[0], kps, normalization) for it in items]
         self.labels = np.array([it.label for it in items], np.int64)
+        self.p_alternate = p_alternate
+        self.rng = np.random.default_rng(seed)
+        self.alternates = [
+            [
+                select(load_npz(p)[0], kps, normalization).astype(np.float16)
+                for d in alternate_dirs or []
+                if (p := Path(d) / it.path.name).is_file()
+            ]
+            for it in items
+        ]
 
     def __len__(self) -> int:
         return len(self.items)
 
     def __getitem__(self, i: int):
         x = self.clips[i]
+        alts = self.alternates[i]
+        if alts and self.p_alternate and self.rng.random() < self.p_alternate:
+            x = alts[self.rng.integers(len(alts))].astype(np.float32)
         if self.augment is not None:
             x = self.augment(x, self.kps)
         return finalize(x, self.num_frames), self.labels[i]

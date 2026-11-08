@@ -1,4 +1,4 @@
-"""Build the ~250-sign vocabulary: Kaggle ISLR signs ∩ ASL Citizen glosses (PRD §8.1).
+"""Build the ~250-sign vocabulary: Kaggle ISLR signs AND ASL Citizen glosses (PRD 8.1).
 
     uv run python -m asl_ml.vocab                    # paths default to ASL_DATA_ROOT layout
     uv run python -m asl_ml.vocab --kaggle-map ... --kaggle-train ... --splits-dir ... --out ...
@@ -7,7 +7,10 @@ Matching: both sides are normalized (upper case, punctuation and spaces removed)
 glosses also drop a trailing variant number (SAIL1 -> SAIL). A Kaggle sign matching exactly one
 ASL Citizen gloss is auto-matched ("exact" if no suffix was stripped, else "variant"). Several
 candidates (e.g. SAIL1 and SAIL2: same English word, different signs) -> "ambiguous": the most
-frequent one is used and all candidates go to the review CSV. If fewer than --size signs match,
+frequent one is used and all candidates go to the review CSV. Kaggle signs with no automatic
+match can be matched by hand in --manual-matches (JSON: {"kaggle sign": "ASL Citizen gloss"},
+default configs/vocab_manual_matches.json if present; match "manual"). If fewer than --size
+signs match,
 the most frequent unmatched ASL Citizen glosses are added ("asl_citizen_topup"). To merge
 variants into one class after review, list them all in that entry's asl_citizen_glosses.
 """
@@ -20,6 +23,8 @@ from collections import Counter
 from pathlib import Path
 
 from asl_ml.data import data_root, read_split
+
+DEFAULT_MANUAL = Path(__file__).resolve().parents[2] / "configs/vocab_manual_matches.json"
 
 # Kaggle sign names that are run-together English (TTS should speak them with spaces).
 ENGLISH_OVERRIDES = {
@@ -58,8 +63,15 @@ def build_vocab(
     kaggle_counts: Counter,
     asl_citizen_counts: Counter,
     size: int = 250,
+    manual: dict[str, str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """Returns (entries, review_rows)."""
+    """Returns (entries, review_rows). manual maps Kaggle sign -> ASL Citizen gloss and is used
+    only for Kaggle signs without an automatic match; unknown signs or glosses raise ValueError."""
+    manual = manual or {}
+    if bad := sorted(set(manual) - set(kaggle_signs)):
+        raise ValueError(f"manual matches: unknown Kaggle sign(s) {bad}")
+    if bad := sorted(g for g in manual.values() if g not in asl_citizen_counts):
+        raise ValueError(f"manual matches: unknown ASL Citizen gloss(es) {bad}")
     by_base: dict[str, list[str]] = {}
     for g in asl_citizen_counts:
         by_base.setdefault(base_gloss(g), []).append(g)
@@ -71,6 +83,8 @@ def build_vocab(
     for sign in sorted(kaggle_signs, key=lambda s: (-kaggle_counts[s], s)):
         cands = by_base.get(normalize(sign), [])
         if not cands:
+            if sign in manual:
+                matched.append((sign, manual[sign], "manual"))
             continue
         cands = rank(cands)
         chosen = cands[0]
@@ -92,6 +106,9 @@ def build_vocab(
             )
 
     matched = matched[:size]
+    dupes = [g for g, n in Counter(g for _, g, _ in matched).items() if n > 1]
+    if dupes:
+        raise ValueError(f"ASL Citizen gloss(es) matched by more than one Kaggle sign: {dupes}")
     entries = [
         {
             "gloss": g,
@@ -139,6 +156,13 @@ def main(argv=None) -> None:
     p.add_argument("--splits-dir", type=Path, default=root / "asl_citizen/splits")
     p.add_argument("--size", type=int, default=250)
     p.add_argument(
+        "--manual-matches",
+        type=Path,
+        default=DEFAULT_MANUAL if DEFAULT_MANUAL.is_file() else None,
+        help="JSON {kaggle sign: ASL Citizen gloss} for signs without an automatic match "
+        "(default: configs/vocab_manual_matches.json if it exists)",
+    )
+    p.add_argument(
         "--out", type=Path, default=Path(__file__).resolve().parents[2] / "configs/vocab_250.json"
     )
     p.add_argument(
@@ -158,7 +182,11 @@ def main(argv=None) -> None:
     for f in split_files:
         asl_counts.update(c.gloss for c in read_split(f))
 
-    entries, review = build_vocab(kaggle_signs, kaggle_counts, asl_counts, a.size)
+    manual = json.loads(a.manual_matches.read_text(encoding="utf-8")) if a.manual_matches else None
+    try:
+        entries, review = build_vocab(kaggle_signs, kaggle_counts, asl_counts, a.size, manual)
+    except ValueError as e:
+        raise SystemExit(f"error: {e}") from e
     a.out.parent.mkdir(parents=True, exist_ok=True)
     doc = {
         "description": "Kaggle ISLR ∩ ASL Citizen vocabulary (PRD §8.1), built by asl_ml.vocab",
