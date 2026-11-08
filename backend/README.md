@@ -1,42 +1,109 @@
 # backend
 
-FastAPI inference server (`src/asl_server/`) + ML pipeline (`src/asl_ml/`, not built yet). Python 3.12 via uv.
-Implements `../contracts/openapi.yaml` v1.1.0. See `../AGENTS.md` (Backend conventions).
+FastAPI inference server (`src/asl_server/`) + ML pipeline (`src/asl_ml/`). Python 3.12 via uv.
+Implements `../contracts/openapi.yaml` v1.1.1. See `../AGENTS.md` (Backend conventions).
 
-Current state (W1): every endpoint is served, but landmark extraction is a stub
-(`StubLandmarkExtractor`: near-black frames = "no hands") and predictions come from a
-deterministic `FakeClassifier`. Both sit behind interfaces in `src/asl_server/inference.py`.
+- Landmarks: MediaPipe Holistic, legacy `mp.solutions.holistic` (`mediapipe==0.10.21`, the last
+  line that ships it; needs `numpy<2`). Same code (`asl_ml.holistic`) for the server and the batch
+  extractor.
+- Models: PyTorch 2.9 (CUDA 12.6 wheels on Windows/Linux, CPU works too). Artifacts are
+  TorchScript `model.pt` + `labels.json` + `config.json` (AGENTS.md "Model artifact").
 
 ## Run the server
 
 ```bash
 cd backend
 uv sync
-ASL_MODEL_DIR=tests/fixtures/models/dev-fake uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
+ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
 ```
 
 | Env var | Meaning |
 |---|---|
-| `ASL_MODEL_DIR` | Model artifact dir (`labels.json` + `config.json`). Unset: `/v1/health` reports `degraded`, model/recognize endpoints return 503 `model_not_loaded`. |
+| `ASL_MODEL_DIR` | Model artifact dir. With `model.pt`: real TorchScript model (CUDA if available). Without weights (e.g. `tests/fixtures/models/dev-fake`): deterministic fake classifier. Unset: `/v1/health` reports `degraded`, model/recognize endpoints return 503 `model_not_loaded`. |
+| `ASL_LANDMARKS` | `holistic` (default, real MediaPipe) or `stub` (fast fake: non-black frames "have hands"). |
 | `ASL_API_KEY` | If set, every request needs a matching `X-API-Key` header (else 401 `unauthorized`). |
 | `ASL_TELEMETRY_LOG` | JSONL file for `POST /v1/telemetry/latency`. Default: `<repo>/data/telemetry/latency.jsonl` (gitignored). |
 
-`tests/fixtures/models/dev-fake/` is a made-up 6-gloss artifact for development (not dataset-derived).
-Uploaded frames are decoded in memory only and never written to disk.
+The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
+keypoint sets are defined in `configs/keypoint_sets.yaml`. Uploaded frames are decoded in memory
+only and never written to disk. Each request runs a fresh Holistic graph (~0.3 s setup on the dev
+laptop; the first request after startup is slower while MediaPipe loads).
+
+## ML pipeline (once the data is downloaded)
+
+Expected layout under `ASL_DATA_ROOT` (default `<repo>/data`, gitignored):
+
+```
+asl_citizen/splits/{train,val,test}.csv     # official signer-disjoint splits
+asl_citizen/videos/*.mp4                    # only the vocab subset is needed
+kaggle_islr/train.csv
+kaggle_islr/sign_to_prediction_index_map.json
+landmarks/asl_citizen/<condition>/*.npz     # written by asl_ml.extract (clean, later degraded)
+```
+
+Artifacts go to `ASL_ARTIFACTS_ROOT` (default `<repo>/artifacts`). Every CLI has `--help`.
+
+```bash
+cd backend
+# 1. Vocabulary (Kaggle ∩ ASL Citizen, PRD §8.1) -> configs/vocab_250.json + vocab_250_review.csv.
+#    Review the CSV (variant/ambiguous matches); to merge variants into one class, list them all
+#    in that entry's "asl_citizen_glosses". Commit the reviewed vocab_250.json (gloss names only).
+uv run python -m asl_ml.vocab
+# 2. Landmarks: full Holistic output per clip, resumable, multiprocess.
+uv run python -m asl_ml.extract --vocab configs/vocab_250.json --workers 8
+# 3. Train (writes artifacts/models/<model_id>/). E1: both baselines; E3: augmented transformer.
+uv run python -m asl_ml.train --config configs/train_stgcn.yaml
+uv run python -m asl_ml.train --config configs/train_transformer.yaml
+uv run python -m asl_ml.train --config configs/train_transformer_aug.yaml
+# 4. Evaluate on the test signers; pick tau on val for 90% precision and store it in config.json.
+uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl-v1 \
+    --condition clean=landmarks/asl_citizen/clean --select-threshold 0.90 --write-threshold
+```
+
+`evaluate` takes several `--condition NAME=LANDMARKS_DIR[,SPLIT_CSV]` (e.g. one per degradation
+level, or the glasses set with its own labels CSV) and writes
+`artifacts/eval/<model_id>/results.{md,csv}`: top-1/top-5 with 95% bootstrap CIs, coverage and
+accuracy at τ. τ is only ever selected on the val split.
+
+Dry run without real data: `uv run python -m asl_ml.synthetic --out /tmp/synth` writes the same
+layout with synthetic landmarks plus a tiny `train.yaml`; then
+`uv run python -m asl_ml.train --config /tmp/synth/train.yaml --data-root /tmp/synth`.
+
+## HPC (SLURM, Linux, L40S): template, not yet verified on the cluster
+
+Training and eval only need the landmark cache and the split CSVs (no videos, no MediaPipe).
+
+1. Install uv (`curl -LsSf https://astral.sh/uv/install.sh | sh`), clone the repo, and run
+   `cd backend && uv sync --frozen` (pulls the CUDA 12.6 torch wheel, which supports the L40S).
+2. Copy the data subset from the laptop: `rsync -a data/asl_citizen/splits data/landmarks hpc:~/asl-data/`
+   (keep it in your private space: the ASL Citizen license forbids redistribution).
+3. `sbatch --export=ALL,CONFIG=configs/train_transformer.yaml hpc/train.sbatch`
+   (edit partition/GRES/paths at the top of `hpc/train.sbatch` first). It stages the data to
+   node-local scratch, trains with `--device cuda`, and evaluates.
+4. Retrieve the artifact: `rsync -a hpc:~/meta-glasses-asl/artifacts/models/<model_id> artifacts/models/`.
+
+Paths are all overridable (`ASL_DATA_ROOT`, `ASL_ARTIFACTS_ROOT`, `--data-root`, `--artifacts-root`).
+If you run `asl_ml.extract` on the cluster and `import cv2` fails with `libGL.so.1`, load your
+site's mesa/OpenGL module.
 
 ## Tests and lint
 
 ```bash
-uv run ruff check && uv run ruff format --check && uv run pytest
+uv run ruff check && uv run ruff format --check && uv run pytest   # ~20 s
+uv run pytest -m "not slow"                                        # skip MediaPipe/training tests
 ```
 
-`tests/test_contract.py` validates real responses for every operation against `../contracts/openapi.yaml` (openapi-core).
+`tests/test_contract.py` validates real responses for every operation against
+`../contracts/openapi.yaml` (openapi-core). `tests/test_ml_pipeline.py` (marked `slow`) runs real
+MediaPipe on generated video/frames and a tiny CPU training run whose artifact the server then
+serves. All test data is synthetic and generated at test time; no weights are committed.
 
 ## Postman
 
 `postman/glasssign.postman_collection.json` (one request per endpoint plus negative cases, with `pm.test`
 assertions) and `postman/local.postman_environment.json` (`baseUrl`, optional secret `apiKey`).
-Frame requests upload synthetic solid-color JPEGs from `postman/frames/`.
+Frame requests upload synthetic solid-color JPEGs from `postman/frames/`. They work with any
+artifact and either extractor (with real MediaPipe the solid-color frames return `no_hands`).
 
 With the server running:
 
@@ -46,8 +113,9 @@ cd backend/postman
 postman collection run glasssign.postman_collection.json -e local.postman_environment.json --working-dir .
 ```
 
-The `Bad API key (401)` request is skipped in that run. To exercise it, start the server with a key and
-pass the same key to the run (every other request then sends it via the collection's API-key auth):
+Add `--env-var baseUrl=http://localhost:<port>` for a different port. The `Bad API key (401)`
+request is skipped in that run. To exercise it, start the server with a key and pass the same key
+to the run (every other request then sends it via the collection's API-key auth):
 
 ```bash
 ASL_API_KEY=devkey ASL_MODEL_DIR=tests/fixtures/models/dev-fake uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
