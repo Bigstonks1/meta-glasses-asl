@@ -40,8 +40,8 @@ maestro test .maestro
 
 Against the real server (`npm run real:api` first): `maestro test .maestro/real-backend`.
 
-The real server sends no CORS headers. The native app doesn't care; the web build
-does, so the real-backend Playwright suite launches Chromium with web security off.
+The real server allows the Expo web origin (localhost:8091) via CORS (`ASL_CORS_ORIGINS`
+on the backend), so the real-backend Playwright suite runs with normal browser security.
 
 ### Windows native build: path length
 
