@@ -6,6 +6,8 @@ Env:
   ASL_LANDMARKS      landmark extractor for /v1/recognize/frames: holistic (default) | stub.
   ASL_API_KEY        if set, every request must send a matching X-API-Key header.
   ASL_TELEMETRY_LOG  JSONL file for POST /v1/telemetry/latency (default: <repo>/data/telemetry/).
+  ASL_CORS_ORIGINS   comma-separated browser origins allowed by CORS (default: Expo web dev on
+                     localhost/127.0.0.1:8091). "*" allows any origin; empty disables CORS.
 """
 
 import json
@@ -17,6 +19,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -48,6 +51,8 @@ MAX_BODY_BYTES = 32 * 1024 * 1024
 # frames are always held in memory (privacy rule: never write raw frames to disk).
 MultiPartParser.spool_max_size = MAX_BODY_BYTES
 
+# Expo web dev server (mobile/ Playwright suite). No cookies are used, so no credentials.
+DEFAULT_CORS_ORIGINS = "http://localhost:8091,http://127.0.0.1:8091"
 DEFAULT_TELEMETRY_LOG = Path(__file__).resolve().parents[3] / "data/telemetry/latency.jsonl"
 
 
@@ -81,6 +86,7 @@ def create_app(
     api_key: str | None = None,
     telemetry_log: str | Path | None = None,
     landmarks: str | None = None,
+    cors_origins: str | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
@@ -90,6 +96,9 @@ def create_app(
     telemetry_log = Path(
         telemetry_log or os.environ.get("ASL_TELEMETRY_LOG") or DEFAULT_TELEMETRY_LOG
     )
+    if cors_origins is None:
+        cors_origins = os.environ.get("ASL_CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
+    origins = [o.strip() for o in cors_origins.split(",") if o.strip()]
 
     service: RecognitionService | None = None
     if model_dir:
@@ -117,6 +126,16 @@ def create_app(
         if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
             return _error(request, 413, "payload_too_large", "Request body too large")
         return await call_next(request)
+
+    # Added last = outermost: answers preflights before the API-key check (browsers never send
+    # X-API-Key on a preflight) and adds CORS headers to error responses too.
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type", "X-API-Key"],
+        )
 
     @app.exception_handler(APIError)
     async def api_error(request: Request, exc: APIError):

@@ -23,6 +23,7 @@ ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app 
 | `ASL_LANDMARKS` | `holistic` (default, real MediaPipe) or `stub` (fast fake: non-black frames "have hands"). |
 | `ASL_API_KEY` | If set, every request needs a matching `X-API-Key` header (else 401 `unauthorized`). |
 | `ASL_TELEMETRY_LOG` | JSONL file for `POST /v1/telemetry/latency`. Default: `<repo>/data/telemetry/latency.jsonl` (gitignored). |
+| `ASL_CORS_ORIGINS` | Comma-separated browser origins allowed by CORS (no credentials). Default: Expo web dev, `http://localhost:8091,http://127.0.0.1:8091`. `*` allows any origin; empty disables CORS. Preflights are answered before the API-key check. |
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
 keypoint sets are defined in `configs/keypoint_sets.yaml`. Uploaded frames are decoded in memory

@@ -204,3 +204,51 @@ def test_serves_torchscript_model_from_artifact(tmp_path):
     )
     with pytest.raises(ValueError, match="5 classes"):
         create_app(model_dir=str(d), api_key="", telemetry_log=tmp_path / "t")
+
+
+def test_cors_preflight_and_simple_request(tmp_path):
+    origin = "http://localhost:8091"
+    c = TestClient(create_app(model_dir="", api_key="s3cret", telemetry_log=tmp_path / "t"))
+    pre = c.options(
+        "/v1/recognize/frames",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "x-api-key,content-type",
+        },
+    )
+    assert pre.status_code == 200  # answered before the API-key check
+    assert pre.headers["access-control-allow-origin"] == origin
+    assert "x-api-key" in pre.headers["access-control-allow-headers"].lower()
+    assert "access-control-allow-credentials" not in pre.headers
+    r = c.get("/v1/health", headers={"Origin": origin, "X-API-Key": "s3cret"})
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == origin
+    denied = c.get("/v1/health", headers={"Origin": origin})  # errors carry CORS headers too
+    assert denied.status_code == 401 and denied.headers["access-control-allow-origin"] == origin
+
+
+def test_cors_rejects_unknown_origin_and_is_configurable(tmp_path):
+    c = TestClient(create_app(model_dir="", api_key="", telemetry_log=tmp_path / "t"))
+    r = c.get("/v1/health", headers={"Origin": "http://evil.example"})
+    assert "access-control-allow-origin" not in r.headers
+    pre = c.options(
+        "/v1/health",
+        headers={"Origin": "http://evil.example", "Access-Control-Request-Method": "GET"},
+    )
+    assert pre.status_code == 400
+
+    other = "http://192.168.1.20:8091"
+    c = TestClient(
+        create_app(model_dir="", api_key="", telemetry_log=tmp_path / "t", cors_origins=other)
+    )
+    assert (
+        c.get("/v1/health", headers={"Origin": other}).headers["access-control-allow-origin"]
+        == other
+    )
+    off = TestClient(
+        create_app(model_dir="", api_key="", telemetry_log=tmp_path / "t", cors_origins="")
+    )
+    assert (
+        "access-control-allow-origin"
+        not in off.get("/v1/health", headers={"Origin": "http://localhost:8091"}).headers
+    )
