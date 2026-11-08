@@ -14,7 +14,8 @@ env:
     id: "server-url-input"
 - eraseText: 40
 - inputText: ${SERVER_URL}
-- tapOn: "Settings" # the title; dismisses the keyboard without pressing back
+- tapOn: # the title; dismisses the keyboard without pressing back
+    id: "settings-title"
 - tapOn:
     id: "test-connection"
 - extendedWaitUntil:

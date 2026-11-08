@@ -7,7 +7,11 @@ const ms = (n: number) => `${Math.round(n)} ms`;
  * start (tts_start - capture_end), then the server stages and what's left for the
  * network. Falls back to the response time when speech never started.
  */
-export function describeLatency(latency: LatencyReport, timings: RecognitionResult['timings']): string {
+export function describeLatency(
+  latency: LatencyReport,
+  timings: RecognitionResult['timings'],
+  fps?: number,
+): string {
   const end = latency.tts_start_ms_epoch ?? latency.response_received_ms_epoch;
   const label = latency.tts_start_ms_epoch !== undefined ? 'to speech' : 'to answer (no speech)';
   const roundTrip = latency.response_received_ms_epoch - latency.request_sent_ms_epoch;
@@ -21,6 +25,6 @@ export function describeLatency(latency: LatencyReport, timings: RecognitionResu
     `${((end - latency.capture_end_ms_epoch) / 1000).toFixed(2)} s ${label}`,
     `server ${ms(timings.total_server_ms)}${stages.length ? ` (${stages.join(', ')})` : ''}`,
     `network ${ms(network)}`,
-    `${latency.frame_count ?? 0} frames`,
+    `${latency.frame_count ?? 0} frames${fps !== undefined ? ` at ${fps} fps` : ''}`,
   ].join(' / ');
 }

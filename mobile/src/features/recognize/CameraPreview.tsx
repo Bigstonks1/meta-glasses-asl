@@ -1,25 +1,69 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import type { Ref } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { type RefObject, useEffect, useRef, useState } from 'react';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { color, font, size, space, touch } from '../../ui/tokens';
 
-/** Rear-camera preview for the phone_camera source; asks for permission in place. */
-export function CameraPreview({ cameraRef }: { cameraRef: Ref<CameraView> }) {
+/**
+ * Rear-camera preview for the phone_camera source. `cameraRef` is set only once
+ * the camera reports ready (and cleared on error or unmount), so the source can
+ * fail fast with a clear message instead of capturing from a dead camera.
+ */
+export function CameraPreview({ cameraRef }: { cameraRef: RefObject<CameraView | null> }) {
   const [permission, requestPermission] = useCameraPermissions();
+  const [mountError, setMountError] = useState<string | null>(null);
+  const local = useRef<CameraView>(null);
+
+  useEffect(() => {
+    const ref = cameraRef;
+    return () => {
+      ref.current = null;
+    };
+  }, [cameraRef]);
 
   if (!permission) return null;
   if (!permission.granted) {
+    const blocked = !permission.canAskAgain;
     return (
-      <View style={styles.box}>
-        <Text style={styles.text}>The phone camera needs permission before it can capture a sign.</Text>
-        <Pressable accessibilityRole="button" onPress={requestPermission} style={styles.button}>
-          <Text style={styles.buttonText}>Allow camera</Text>
+      <View style={styles.box} testID="camera-permission">
+        <Text style={styles.text}>
+          {blocked
+            ? 'Camera access is turned off for GlassSign. Turn it on in system settings, or use Sample frames.'
+            : 'The phone camera needs permission before it can capture a sign.'}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={blocked ? () => Linking.openSettings() : requestPermission}
+          style={styles.button}
+        >
+          <Text style={styles.buttonText}>{blocked ? 'Open settings' : 'Allow camera'}</Text>
         </Pressable>
       </View>
     );
   }
-  return <CameraView ref={cameraRef} style={styles.box} facing="back" animateShutter={false} />;
+  if (mountError) {
+    return (
+      <View style={styles.box} testID="camera-error">
+        <Text style={styles.text}>The phone camera could not start: {mountError}. Use Sample frames instead.</Text>
+      </View>
+    );
+  }
+  return (
+    <CameraView
+      ref={local}
+      testID="camera-preview"
+      style={styles.box}
+      facing="back"
+      animateShutter={false}
+      onCameraReady={() => {
+        cameraRef.current = local.current;
+      }}
+      onMountError={(e) => {
+        cameraRef.current = null;
+        setMountError(e.message);
+      }}
+    />
+  );
 }
 
 const styles = StyleSheet.create({

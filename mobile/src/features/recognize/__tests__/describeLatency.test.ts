@@ -15,9 +15,10 @@ describe('describeLatency', () => {
     const line = describeLatency(
       { ...base, tts_start_ms_epoch: 3900 },
       { decode_ms: 38.2, landmarks_ms: 412.5, inference_ms: 9.1, total_server_ms: 466 },
+      3.4,
     );
     expect(line).toBe(
-      '0.90 s to speech / server 466 ms (decode 38 ms, landmarks 413 ms, model 9 ms) / network 134 ms / 16 frames',
+      '0.90 s to speech / server 466 ms (decode 38 ms, landmarks 413 ms, model 9 ms) / network 134 ms / 16 frames at 3.4 fps',
     );
   });
 

@@ -51,7 +51,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title} accessibilityRole="header">
+      <Text testID="settings-title" style={styles.title} accessibilityRole="header">
         Settings
       </Text>
 

@@ -13,7 +13,8 @@ env:
     id: "server-url-input"
 - eraseText: 40
 - inputText: "http://10.0.2.2:4999"
-- tapOn: "Settings" # the title; dismisses the keyboard without pressing back
+- tapOn: # the title; dismisses the keyboard without pressing back
+    id: "settings-title"
 - scrollUntilVisible:
     element:
       id: "save-settings"
@@ -28,7 +29,8 @@ env:
     id: "server-url-input"
 - eraseText: 40
 - inputText: "http://10.0.2.2:4010"
-- tapOn: "Settings" # the title; dismisses the keyboard without pressing back
+- tapOn: # the title; dismisses the keyboard without pressing back
+    id: "settings-title"
 - scrollUntilVisible:
     element:
       id: "save-settings"

@@ -80,7 +80,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings }:
         ) : state.phase === 'error' ? (
           <Hero lead="Couldn't get a result" hero={state.error ?? 'Something went wrong.'} small testID="error-text" />
         ) : state.phase === 'done' && state.result ? (
-          <Result key={state.result.request_id} result={state.result} latency={state.latency} />
+          <Result key={state.result.request_id} result={state.result} latency={state.latency} fps={state.fps} />
         ) : (
           <Hero lead="Tap Listen, then ask the signer for one sign." hero="Ready" />
         )}
@@ -147,7 +147,7 @@ function Capturing({ startedAt }: { startedAt: number }) {
   );
 }
 
-function Result({ result, latency }: { result: RecognitionResult; latency?: LatencyReport }) {
+function Result({ result, latency, fps }: { result: RecognitionResult; latency?: LatencyReport; fps?: number }) {
   const reduceMotion = useReduceMotion();
   const [opacity] = useState(() => new Animated.Value(0));
   useEffect(() => {
@@ -205,7 +205,7 @@ function Result({ result, latency }: { result: RecognitionResult; latency?: Late
 
       {latency ? (
         <Text testID="latency-line" style={styles.debug}>
-          {describeLatency(latency, result.timings)}
+          {describeLatency(latency, result.timings, fps)}
         </Text>
       ) : null}
     </View>

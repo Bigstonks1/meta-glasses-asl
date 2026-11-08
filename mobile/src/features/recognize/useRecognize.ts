@@ -14,6 +14,7 @@ export type RecognizeState = {
   error?: string;
   /** Client timestamps for `result`, once speech has started (debug line). */
   latency?: LatencyReport;
+  fps?: number;
   /** Epoch ms when the current window opened (for the countdown). */
   startedAt?: number;
 };
@@ -51,8 +52,8 @@ export function useRecognize(client: ApiClient, getSource: () => FrameSource, se
       },
       stopRequested,
     )
-      .then(({ result, latency }) =>
-        setState((s) => (s.result?.request_id === result.request_id ? { ...s, latency } : s)),
+      .then(({ result, latency, fps }) =>
+        setState((s) => (s.result?.request_id === result.request_id ? { ...s, latency, fps } : s)),
       )
       .catch((e: unknown) => {
         stopRef.current = null;
