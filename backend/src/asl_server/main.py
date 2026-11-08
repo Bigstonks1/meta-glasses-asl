@@ -19,6 +19,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
@@ -191,7 +192,8 @@ def create_app(
             raise APIError(400, "bad_request", "frame_timestamps_ms length != number of frames")
 
         try:
-            result = svc.recognize_frames(blobs, timestamps, meta.top_k)
+            # Off the event loop: MediaPipe takes ~0.5-1 s, and /v1/health should stay responsive.
+            result = await run_in_threadpool(svc.recognize_frames, blobs, timestamps, meta.top_k)
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
         return _finish(request, result, meta.client_request_id)

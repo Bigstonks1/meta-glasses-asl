@@ -11,7 +11,7 @@ from helpers import frames_files, meta_part
 from openapi_core.testing import MockRequest, MockResponse
 from test_contract import HOST, SPEC
 
-from asl_ml import evaluate, extract, landmarks, train
+from asl_ml import evaluate, extract, holistic, landmarks, train
 from asl_ml.synthetic import make_dataset, synth_clip
 from asl_server.main import create_app
 
@@ -50,6 +50,26 @@ def test_extract_cli_on_generated_video_is_resumable(tmp_path, capsys):
     assert "2 already done, 0 to extract" in capsys.readouterr().out
 
 
+def test_warm_holistic_matches_fresh_graph_after_another_clip():
+    def clip(n, offset):
+        frames = []
+        for i in range(n):
+            img = np.full((120, 160, 3), 90, np.uint8)
+            cv2.circle(img, (40 + offset + 3 * i, 60), 20, (210, 170, 140), -1)
+            frames.append(img)
+        return frames, [i * 66 for i in range(n)]
+
+    warm = holistic.WarmHolistic()
+    try:
+        warm.extract(*clip(10, 0))
+        got = warm.extract(*clip(8, 30))
+    finally:
+        warm.close()
+    want = holistic.extract(*clip(8, 30))
+    np.testing.assert_array_equal(got.xyz, want.xyz)
+    np.testing.assert_array_equal(got.t_ms, want.t_ms)
+
+
 def test_server_real_holistic_on_synthetic_frames(tmp_path):
     from helpers import FIXTURE_MODEL
 
@@ -61,8 +81,9 @@ def test_server_real_holistic_on_synthetic_frames(tmp_path):
             landmarks="holistic",
         )
     )
-    resp = client.post("/v1/recognize/frames", files=[*meta_part().items(), *frames_files(10)])
-    assert resp.status_code == 200, resp.text
+    for _ in range(2):  # the second request reuses the warm graph
+        resp = client.post("/v1/recognize/frames", files=[*meta_part().items(), *frames_files(10)])
+        assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["status"] == "no_hands" and body["hands_detected_ratio"] == 0.0
     assert body["timings"]["landmarks_ms"] > 0

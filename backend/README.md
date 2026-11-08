@@ -26,8 +26,11 @@ ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app 
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
 keypoint sets are defined in `configs/keypoint_sets.yaml`. Uploaded frames are decoded in memory
-only and never written to disk. Each request runs a fresh Holistic graph (~0.3 s setup on the dev
-laptop; the first request after startup is slower while MediaPipe loads).
+only and never written to disk. The server builds one Holistic graph at startup and reuses it,
+feeding a blank frame before each clip to drop tracking state (`asl_ml.holistic.WarmHolistic`);
+requests are serialized on it. On the dev laptop (CPU, 30 frames of 640x480) this cut
+`landmarks_ms` from ~1045 ms to ~780 ms per request, and the first request no longer pays the
+~1.3 s model load. The batch extractor still uses a fresh graph per clip (the reference).
 
 ## ML pipeline (once the data is downloaded)
 
