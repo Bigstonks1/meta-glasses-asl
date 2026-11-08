@@ -1,0 +1,29 @@
+# Named keypoint selections. A model artifact's config.json names one of these in `keypoint_set`;
+# the server and the training code both resolve it here. Don't change an existing set once a model
+# has been trained on it: add a new name instead.
+#
+# `parts` lists MediaPipe indices within each Holistic part (pose 0..32, hands 0..20, face 0..467),
+# or `all`. The model input concatenates the parts in the order written, giving K keypoints.
+
+openhands27:
+  # OpenHands / ASL Citizen ST-GCN 27-point set (microsoft/ASL-citizen-code, MIT).
+  parts:
+    pose: [0, 2, 5, 11, 12, 13, 14]  # nose, eyes, shoulders, elbows
+    left_hand: [0, 4, 5, 8, 9, 12, 13, 16, 17, 20]
+    right_hand: [0, 4, 5, 8, 9, 12, 13, 16, 17, 20]
+  # ST-GCN graph over the 27 selected points (indices into the K list), from ASL Citizen's
+  # stgcn_training.py. Node 0 (nose) is the graph center.
+  center: 0
+  inward_edges: [[2, 0], [1, 0], [0, 3], [0, 4], [3, 5], [4, 6], [5, 7], [6, 17], [7, 8], [7, 9],
+                 [9, 10], [7, 11], [11, 12], [7, 13], [13, 14], [7, 15], [15, 16], [17, 18],
+                 [17, 19], [19, 20], [17, 21], [21, 22], [17, 23], [23, 24], [17, 25], [25, 26]]
+
+hands_pose_lips:
+  # Hands + upper-body pose + outer/inner lips (Kaggle ISLR-style), 89 points. No graph.
+  parts:
+    left_hand: all
+    right_hand: all
+    pose: [0, 11, 12, 13, 14, 15, 16]
+    face: [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 146, 91, 181, 84, 17, 314, 405, 321,
+           375, 78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 95, 88, 178, 87, 14, 317, 402, 318,
+           324, 308]

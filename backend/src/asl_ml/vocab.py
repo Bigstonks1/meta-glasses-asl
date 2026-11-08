@@ -1,0 +1,182 @@
+"""Build the ~250-sign vocabulary: Kaggle ISLR signs ∩ ASL Citizen glosses (PRD §8.1).
+
+    uv run python -m asl_ml.vocab                    # paths default to ASL_DATA_ROOT layout
+    uv run python -m asl_ml.vocab --kaggle-map ... --kaggle-train ... --splits-dir ... --out ...
+
+Matching: both sides are normalized (upper case, punctuation and spaces removed); ASL Citizen
+glosses also drop a trailing variant number (SAIL1 -> SAIL). A Kaggle sign matching exactly one
+ASL Citizen gloss is auto-matched ("exact" if no suffix was stripped, else "variant"). Several
+candidates (e.g. SAIL1 and SAIL2: same English word, different signs) -> "ambiguous": the most
+frequent one is used and all candidates go to the review CSV. If fewer than --size signs match,
+the most frequent unmatched ASL Citizen glosses are added ("asl_citizen_topup"). To merge
+variants into one class after review, list them all in that entry's asl_citizen_glosses.
+"""
+
+import argparse
+import csv
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+from asl_ml.data import data_root, read_split
+
+# Kaggle sign names that are run-together English (TTS should speak them with spaces).
+ENGLISH_OVERRIDES = {
+    "callonphone": "call on phone",
+    "frenchfries": "french fries",
+    "glasswindow": "glass window",
+    "haveto": "have to",
+    "hesheit": "he, she, it",
+    "icecream": "ice cream",
+    "minemy": "mine",
+    "thankyou": "thank you",
+    "weus": "we",
+    "shhh": "shh",
+}
+
+
+def normalize(s: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", s.upper())
+
+
+def base_gloss(asl_citizen_gloss: str) -> str:
+    """Normalized gloss without a trailing variant number (unless it is all digits)."""
+    n = normalize(asl_citizen_gloss)
+    stripped = re.sub(r"\d+$", "", n)
+    return stripped or n
+
+
+def english_for(kaggle_sign: str | None, gloss: str) -> str:
+    if kaggle_sign is not None:
+        return ENGLISH_OVERRIDES.get(kaggle_sign, kaggle_sign.replace("_", " ").lower())
+    return re.sub(r"\d+$", "", gloss).replace("_", " ").replace("-", " ").lower() or gloss.lower()
+
+
+def build_vocab(
+    kaggle_signs: list[str],
+    kaggle_counts: Counter,
+    asl_citizen_counts: Counter,
+    size: int = 250,
+) -> tuple[list[dict], list[dict]]:
+    """Returns (entries, review_rows)."""
+    by_base: dict[str, list[str]] = {}
+    for g in asl_citizen_counts:
+        by_base.setdefault(base_gloss(g), []).append(g)
+
+    def rank(glosses):  # most frequent first, then alphabetical
+        return sorted(glosses, key=lambda g: (-asl_citizen_counts[g], g))
+
+    matched, review = [], []
+    for sign in sorted(kaggle_signs, key=lambda s: (-kaggle_counts[s], s)):
+        cands = by_base.get(normalize(sign), [])
+        if not cands:
+            continue
+        cands = rank(cands)
+        chosen = cands[0]
+        if len(cands) > 1:
+            match = "ambiguous"
+        elif normalize(chosen) == normalize(sign):
+            match = "exact"
+        else:
+            match = "variant"
+        matched.append((sign, chosen, match))
+        if match != "exact":
+            review.append(
+                {
+                    "kaggle_sign": sign,
+                    "chosen": chosen,
+                    "match": match,
+                    "candidates": " ".join(f"{c}({asl_citizen_counts[c]})" for c in cands),
+                }
+            )
+
+    matched = matched[:size]
+    entries = [
+        {
+            "gloss": g,
+            "english": english_for(s, g),
+            "source": "kaggle+asl_citizen",
+            "kaggle_sign": s,
+            "match": m,
+            "asl_citizen_glosses": [g],
+        }
+        for s, g, m in matched
+    ]
+    used_bases = {base_gloss(e["gloss"]) for e in entries}
+    for g in rank(asl_citizen_counts):
+        if len(entries) >= size:
+            break
+        if base_gloss(g) in used_bases:
+            continue
+        used_bases.add(base_gloss(g))
+        entries.append(
+            {
+                "gloss": g,
+                "english": english_for(None, g),
+                "source": "asl_citizen_topup",
+                "kaggle_sign": None,
+                "match": "topup",
+                "asl_citizen_glosses": [g],
+            }
+        )
+    entries.sort(key=lambda e: e["gloss"])
+    return [{"id": i, **e} for i, e in enumerate(entries)], review
+
+
+def main(argv=None) -> None:
+    root = data_root()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    p.add_argument(
+        "--kaggle-map", type=Path, default=root / "kaggle_islr/sign_to_prediction_index_map.json"
+    )
+    p.add_argument(
+        "--kaggle-train",
+        type=Path,
+        default=root / "kaggle_islr/train.csv",
+        help="optional; used to rank Kaggle signs by clip count",
+    )
+    p.add_argument("--splits-dir", type=Path, default=root / "asl_citizen/splits")
+    p.add_argument("--size", type=int, default=250)
+    p.add_argument(
+        "--out", type=Path, default=Path(__file__).resolve().parents[2] / "configs/vocab_250.json"
+    )
+    p.add_argument(
+        "--review-csv", type=Path, default=None, help="default: <out>_review.csv next to --out"
+    )
+    a = p.parse_args(argv)
+
+    kaggle_signs = list(json.loads(a.kaggle_map.read_text(encoding="utf-8")))
+    kaggle_counts = Counter()
+    if a.kaggle_train and a.kaggle_train.is_file():
+        with open(a.kaggle_train, newline="", encoding="utf-8") as f:
+            kaggle_counts = Counter(row["sign"] for row in csv.DictReader(f))
+    asl_counts = Counter()
+    split_files = sorted(a.splits_dir.glob("*.csv"))
+    if not split_files:
+        raise SystemExit(f"no split CSVs in {a.splits_dir}")
+    for f in split_files:
+        asl_counts.update(c.gloss for c in read_split(f))
+
+    entries, review = build_vocab(kaggle_signs, kaggle_counts, asl_counts, a.size)
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "description": "Kaggle ISLR ∩ ASL Citizen vocabulary (PRD §8.1), built by asl_ml.vocab",
+        "inputs": {"kaggle_map": a.kaggle_map.name, "splits": [f.name for f in split_files]},
+        "glosses": entries,
+    }
+    a.out.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    review_csv = a.review_csv or a.out.with_name(a.out.stem + "_review.csv")
+    with open(review_csv, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, ["kaggle_sign", "chosen", "match", "candidates"])
+        w.writeheader()
+        w.writerows(review)
+    src = Counter(e["source"] for e in entries)
+    print(
+        f"wrote {a.out}: {len(entries)} glosses {dict(src)}; {len(review)} rows to review in "
+        f"{review_csv}"
+    )
+
+
+if __name__ == "__main__":
+    main()

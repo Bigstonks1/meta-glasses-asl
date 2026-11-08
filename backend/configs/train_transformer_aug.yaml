@@ -1,0 +1,35 @@
+# E3: the transformer with the full landmark-level augmentation set (PRD §9).
+# Delete a line (or set it to 0) to switch that augmentation off.
+model_id: transformer-hpl-aug-v1
+architecture: transformer
+keypoint_set: hands_pose_lips
+normalization: shoulder
+num_frames: 64
+confidence_threshold: 0.5
+seed: 0
+data:
+  vocab: vocab_250.json
+  splits_dir: asl_citizen/splits
+  landmarks_dir: landmarks/asl_citizen/clean
+model:
+  d_model: 256
+  layers: 4
+  heads: 4
+  ff: 1024
+  dropout: 0.1
+train:
+  epochs: 100
+  batch_size: 64
+  lr: 5.0e-4
+  weight_decay: 0.05
+  label_smoothing: 0.1
+  amp: true
+  num_workers: 0
+augment:
+  rotation_deg: 15
+  scale: 0.15
+  shear: 0.15
+  jitter: 0.01
+  speed: [0.75, 1.25]
+  frame_drop: 0.1
+  hand_dropout: 0.1

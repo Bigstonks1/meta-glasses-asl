@@ -1,20 +1,25 @@
 """Recognition pipeline: decode -> landmarks -> classifier -> top-k + threshold.
 
-Two seams the real implementation will fill in:
-- LandmarkExtractor: StubLandmarkExtractor today, MediaPipe Holistic later.
-- Classifier: FakeClassifier today, the TorchScript/ONNX model from the artifact later.
+Two seams:
+- LandmarkExtractor: HolisticLandmarkExtractor (MediaPipe, default) or StubLandmarkExtractor
+  (fast, for tests: near-black frames = no hands).
+- Classifier: TorchScriptClassifier for an artifact with model.pt; FakeClassifier (deterministic)
+  for a weightless dev artifact such as tests/fixtures/models/dev-fake.
 """
 
 import hashlib
 import io
-import json
 import math
 import random
 import time
 from typing import Protocol
 
+import numpy as np
 from PIL import Image, ImageStat
 
+from asl_ml import holistic, landmarks
+from asl_ml.landmarks import Landmarks, part_slice
+from asl_ml.preprocess import load_keypoint_set, preprocess
 from asl_server.artifact import ModelArtifact
 from asl_server.schemas import LandmarkFrame, Prediction, RecognitionResult, StageTimings
 
@@ -24,31 +29,42 @@ MIN_HANDS_RATIO = 0.2
 
 
 class LandmarkExtractor(Protocol):
-    def extract(
-        self, images: list[Image.Image], timestamps_ms: list[int]
-    ) -> list[LandmarkFrame]: ...
+    def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks: ...
 
 
 class Classifier(Protocol):
-    def predict(self, frames: list[LandmarkFrame]) -> list[float]:
+    def predict(self, lm: Landmarks) -> list[float]:
         """Return one probability per class (sums to 1)."""
         ...
 
 
+class HolisticLandmarkExtractor:
+    """MediaPipe Holistic, a fresh graph per request (no tracking state leaks between clips)."""
+
+    def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks:
+        return holistic.extract((np.asarray(img.convert("RGB")) for img in images), timestamps_ms)
+
+
 class StubLandmarkExtractor:
-    """Placeholder for MediaPipe Holistic. Deterministic, content-dependent fake landmarks.
+    """Deterministic, content-dependent fake landmarks for fast tests.
 
     A frame "has hands" unless it is near-black (mean luminance < 16/255), so all-black
     frames exercise the no_hands path without real hand detection.
     """
 
-    def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> list[LandmarkFrame]:
-        frames = []
-        for img, t in zip(images, timestamps_ms, strict=True):
+    def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks:
+        lm = landmarks.empty(len(images))
+        lm.t_ms[:] = timestamps_ms
+        for i, img in enumerate(images):
             lum = ImageStat.Stat(img.convert("L")).mean[0] / 255
-            hand = [[lum, 0.5, 0.0]] * 21 if lum >= 16 / 255 else None
-            frames.append(LandmarkFrame(t_ms=t, pose=[[lum, 0.5, 0.0, 1.0]] * 33, right_hand=hand))
-        return frames
+            lm.xyz[i, part_slice("pose")] = [lum, 0.5, 0.0]
+            lm.pose_visibility[i] = 1.0
+            if lum >= 16 / 255:
+                lm.xyz[i, part_slice("right_hand")] = [lum, 0.5, 0.0]
+        return lm
+
+
+EXTRACTORS = {"holistic": HolisticLandmarkExtractor, "stub": StubLandmarkExtractor}
 
 
 class FakeClassifier:
@@ -57,9 +73,8 @@ class FakeClassifier:
     def __init__(self, num_classes: int):
         self.num_classes = num_classes
 
-    def predict(self, frames: list[LandmarkFrame]) -> list[float]:
-        payload = json.dumps([f.model_dump() for f in frames], sort_keys=True).encode()
-        rng = random.Random(hashlib.sha256(payload).digest())
+    def predict(self, lm: Landmarks) -> list[float]:
+        rng = random.Random(hashlib.sha256(np.nan_to_num(lm.xyz, nan=-1.0).tobytes()).digest())
         logits = [rng.gauss(0, 1) * rng.uniform(0.5, 4.0) for _ in range(self.num_classes)]
         m = max(logits)
         exps = [math.exp(x - m) for x in logits]
@@ -67,12 +82,40 @@ class FakeClassifier:
         return [e / total for e in exps]
 
 
+class TorchScriptClassifier:
+    """model.pt from the artifact. Keypoints, normalization, frame count come from config.json."""
+
+    def __init__(self, artifact: ModelArtifact, device: str | None = None):
+        import torch  # lazy: weightless dev artifacts never need it
+
+        self.torch = torch
+        self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        self.model = torch.jit.load(str(artifact.weights_file), map_location=self.device).eval()
+        cfg = artifact.config
+        self.kps = load_keypoint_set(cfg["keypoint_set"])
+        self.normalization = cfg["normalization"]
+        self.num_frames = int(cfg["num_frames"])
+        n = len(artifact.labels)
+        out = self._logits(np.zeros((self.num_frames, self.kps.size, 2), np.float32))
+        if out.shape[-1] != n:
+            raise ValueError(f"model outputs {out.shape[-1]} classes, labels.json has {n}")
+
+    def _logits(self, x: np.ndarray):
+        with self.torch.no_grad():
+            return self.model(self.torch.from_numpy(x)[None].to(self.device)).float()
+
+    def predict(self, lm: Landmarks) -> list[float]:
+        x = preprocess(lm, self.kps, self.normalization, self.num_frames)
+        return self.torch.softmax(self._logits(x)[0], 0).cpu().tolist()
+
+
 def load_classifier(artifact: ModelArtifact) -> Classifier:
-    if artifact.weights_file is not None:
-        raise NotImplementedError(
-            f"Loading real weights ({artifact.weights_file.name}) is not implemented yet"
-        )
-    return FakeClassifier(num_classes=len(artifact.labels))
+    weights = artifact.weights_file
+    if weights is None:
+        return FakeClassifier(num_classes=len(artifact.labels))
+    if weights.suffix == ".onnx":
+        raise NotImplementedError("model.onnx is not supported yet; export TorchScript model.pt")
+    return TorchScriptClassifier(artifact)
 
 
 def decode_jpegs(blobs: list[bytes]) -> list[Image.Image]:
@@ -107,23 +150,23 @@ class RecognitionService:
         images = decode_jpegs(blobs)
         decode_ms = _ms(t0)
         t1 = time.perf_counter()
-        frames = self.extractor.extract(images, timestamps_ms)
+        lm = self.extractor.extract(images, timestamps_ms)
         landmarks_ms = _ms(t1)
-        return self._classify(frames, top_k, t0, decode_ms, landmarks_ms)
+        return self._classify(lm, top_k, t0, decode_ms, landmarks_ms)
 
     def recognize_landmarks(self, frames: list[LandmarkFrame], top_k: int) -> RecognitionResult:
-        return self._classify(frames, top_k, time.perf_counter())
+        t0 = time.perf_counter()
+        return self._classify(landmarks.from_frames(frames), top_k, t0)
 
     def _classify(
         self,
-        frames: list[LandmarkFrame],
+        lm: Landmarks,
         top_k: int,
         t0: float,
         decode_ms: float | None = None,
         landmarks_ms: float | None = None,
     ) -> RecognitionResult:
-        with_hands = sum(1 for f in frames if f.left_hand is not None or f.right_hand is not None)
-        hands_ratio = with_hands / len(frames)
+        hands_ratio = float(lm.hands_detected().mean())
 
         predictions: list[Prediction] = []
         inference_ms = None
@@ -131,7 +174,7 @@ class RecognitionService:
             status, speak_text = "no_hands", FALLBACK_PHRASE
         else:
             t2 = time.perf_counter()
-            probs = self.classifier.predict(frames)
+            probs = self.classifier.predict(lm)
             inference_ms = _ms(t2)
             ranked = sorted(range(len(probs)), key=lambda i: probs[i], reverse=True)[:top_k]
             labels = self.artifact.labels
