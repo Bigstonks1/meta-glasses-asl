@@ -40,6 +40,8 @@
     "lint": "eslint . && tsc --noEmit",
     "test": "jest",
     "test:e2e": "playwright test",
+    "test:e2e:real": "playwright test -c playwright.real.config.ts",
+    "real:api": "node scripts/real-api.mjs 8001",
     "gen:api": "npx --yes openapi-typescript@7.13.0 ../contracts/openapi.yaml -o src/api/schema.d.ts",
     "mock:api": "node scripts/mock-api.mjs 4010",
     "make:mock-frames": "python scripts/make_mock_frames.py"

@@ -42,7 +42,9 @@ yarn-error.*
 
 # test output
 /playwright-report
+/playwright-report-real
 /test-results
+/test-results-real
 /blob-report
 /coverage
 /.mock
