@@ -14,6 +14,8 @@ export type RecognizeState = {
   fps?: number;
   /** Epoch ms when the current window opened (for the countdown). */
   startedAt?: number;
+  /** True from the answer until speech has started; taps are ignored meanwhile. */
+  speaking?: boolean;
 };
 
 /** A finished attempt: an outcome, or the error message shown. Cancelled windows don't settle. */
@@ -68,7 +70,7 @@ export function createRecognizer(onChange: (state: RecognizeState) => void, now:
           stop = null;
           set({ phase: 'sending' });
         },
-        onResult: (result) => set({ phase: 'done', result }),
+        onResult: (result) => set({ phase: 'done', result, speaking: true }),
       })
         .then(
           (outcome) => {

@@ -71,7 +71,8 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
   const insets = useSafeAreaInsets();
 
   const live = state.phase === 'capturing';
-  const busy = live || state.phase === 'sending';
+  const working = state.phase === 'sending' || !!state.speaking;
+  const busy = live || working;
   const summary = summarize(batch.trials);
   const done = summary.valid >= batch.target;
   const withinTarget =
@@ -79,7 +80,13 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
     summary.e2eP90 !== undefined &&
     summary.e2eMedian <= TARGET_MEDIAN_MS &&
     summary.e2eP90 <= TARGET_P90_MS;
-  const runLabel = live ? 'Finish now' : state.phase === 'sending' ? 'Working' : `Run trial ${batch.trials.length + 1}`;
+  const runLabel = live
+    ? 'Finish now'
+    : state.phase === 'sending'
+      ? 'Working'
+      : state.speaking
+        ? 'Speaking'
+        : `Run trial ${batch.trials.length + 1}`;
   const csv = () => toCsv(batch.trials, batch.id);
 
   const share = () => {
@@ -252,22 +259,22 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
       </ScrollView>
 
       <View style={styles.footer}>
-          <Pressable
-            testID="run-trial"
-            accessibilityRole="button"
-            accessibilityLabel={runLabel}
-            accessibilityState={{ disabled: state.phase === 'sending', busy: state.phase === 'sending' }}
-            disabled={state.phase === 'sending'}
-            onPress={toggle}
-            style={({ pressed }) => [
-              styles.run,
-              live && styles.runLive,
-              state.phase === 'sending' && styles.runBusy,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={[styles.runText, live && styles.runTextLive]}>{runLabel}</Text>
-          </Pressable>
+        <Pressable
+          testID="run-trial"
+          accessibilityRole="button"
+          accessibilityLabel={runLabel}
+          accessibilityState={{ disabled: working, busy: working }}
+          disabled={working}
+          onPress={toggle}
+          style={({ pressed }) => [
+            styles.run,
+            live && styles.runLive,
+            working && styles.runBusy,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={[styles.runText, live && styles.runTextLive]}>{runLabel}</Text>
+        </Pressable>
       </View>
     </View>
   );

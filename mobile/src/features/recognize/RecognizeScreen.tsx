@@ -48,9 +48,18 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
   });
   const [signerOpen, setSignerOpen] = useState(false);
   const live = state.phase === 'capturing';
-  const busy = live || state.phase === 'sending';
+  const working = state.phase === 'sending' || !!state.speaking;
+  const busy = live || working;
   const retry = state.phase === 'error' || (state.phase === 'done' && state.result?.status !== 'recognized');
-  const listenLabel = live ? 'Finish now' : state.phase === 'sending' ? 'Working' : retry ? 'Try again' : 'Listen';
+  const listenLabel = live
+    ? 'Finish now'
+    : state.phase === 'sending'
+      ? 'Working'
+      : state.speaking
+        ? 'Speaking'
+        : retry
+          ? 'Try again'
+          : 'Listen';
   const insets = useSafeAreaInsets();
 
   return (
@@ -129,13 +138,13 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
           testID="listen-button"
           accessibilityRole="button"
           accessibilityLabel={listenLabel}
-          accessibilityState={{ disabled: state.phase === 'sending', busy: state.phase === 'sending' }}
-          disabled={state.phase === 'sending'}
+          accessibilityState={{ disabled: working, busy: working }}
+          disabled={working}
           onPress={toggle}
           style={({ pressed }) => [
             styles.listen,
             live && styles.listenLive,
-            state.phase === 'sending' && styles.listenBusy,
+            working && styles.listenBusy,
             pressed && styles.pressed,
           ]}
         >
