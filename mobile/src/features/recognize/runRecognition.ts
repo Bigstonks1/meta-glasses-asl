@@ -12,8 +12,11 @@ export const MAX_WINDOW_MS = 2500; // FR2
 export const MIN_FRAMES = 8;
 export const MAX_FRAMES = 90;
 export const TOP_K = 3;
-/** Longer than this and the answer is useless in a conversation; fail and offer a retry. */
-export const REQUEST_TIMEOUT_MS = 10000;
+/**
+ * How long to wait for the server before failing with a retry message. Generous: the first request after the
+ * server starts includes MediaPipe start-up, which took over 10 s on a busy laptop.
+ */
+export const REQUEST_TIMEOUT_MS = 20000;
 
 /** How a capture window ends: the wearer finished the sign, or it was abandoned (app left the screen). */
 export type StopReason = 'finish' | 'cancel';

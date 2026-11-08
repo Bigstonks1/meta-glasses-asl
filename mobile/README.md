@@ -83,7 +83,7 @@ memory until "New session" or an app restart; the server log is the durable reco
 ## Robustness
 
 - One request at a time: taps while frames are being sent or speech is starting are ignored.
-- The recognize request times out after 10 s with a message and a Try again button; a
+- The recognize request times out after 20 s with a message and a Try again button; a
   failed request re-checks server health so the header shows "Can't reach server".
 - If the app leaves the foreground during a capture window, the window is cancelled and
   nothing is sent.
