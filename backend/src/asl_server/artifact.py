@@ -25,6 +25,8 @@ class ModelArtifact:
 def load_artifact(model_dir: str | Path) -> ModelArtifact:
     path = Path(model_dir)
     config = json.loads((path / "config.json").read_text(encoding="utf-8"))
+    if config.get("comparison_only"):
+        raise ValueError(f"{path}: comparison-only model (AGENTS.md), not for serving")
     labels = [Gloss(**g) for g in json.loads((path / "labels.json").read_text(encoding="utf-8"))]
     if [g.id for g in labels] != list(range(len(labels))):
         raise ValueError(f"{path / 'labels.json'}: ids must be 0..N-1 in order")

@@ -1,0 +1,38 @@
+# Comparison retrains (asl_ml.retrain): every external baseline architecture, trained on the data,
+# video augmentation, and split protocol of transformer-hpl-vidaug-v1, from scratch and fine-tuned.
+# `data`, `seed`, `augment`, `augment_video`, and the landmark models' `train` block are read from
+# base_config, so they stay identical to that model's. The models are comparison-only: never served
+# (config.json comparison_only: true; asl_server refuses them) and `wlasl` in a run id marks a
+# WLASL-initialized model (AGENTS.md).
+base_config: train_transformer_vidaug.yaml
+# Fine-tuning: the whole network trains, the backbone at this fraction of the head's lr.
+ft_backbone_lr_mult: 0.1
+# Overrides of the base config's train block, where a model cannot run it on an 8 GB GPU.
+# SL-GCN needs > 8 GB at batch 64 (11.4 GB measured at T=150); 32 is its published batch size,
+# and 100 epochs would take over a day each on this GPU.
+arch_train:
+  openhands-slgcn: {batch_size: 32, epochs: 30}
+# I3D: the base config's 100 epochs do not fit on one laptop GPU; ASL Citizen I3D's optimizer
+# settings, epochs set from the measured epoch time.
+i3d_train:
+  epochs: 12
+  batch_size: 6
+  lr: 1.0e-3
+  weight_decay: 1.0e-8
+  label_smoothing: 0.1
+  amp: true
+  num_workers: 8
+runs:
+  # init: entry of external_baselines.yaml to start from (weights checked against its sha256).
+  # Cheap models first, so results arrive early.
+  asl-citizen-stgcn-scratch-vidaug-v1: {arch: asl-citizen-stgcn}
+  asl-citizen-stgcn-ft-vidaug-v1: {arch: asl-citizen-stgcn, init: asl-citizen-stgcn}
+  openhands-stgcn-scratch-vidaug-v1: {arch: openhands-stgcn}
+  openhands-stgcn-wlasl-ft-vidaug-v1: {arch: openhands-stgcn, init: openhands-wlasl-stgcn}
+  kaggle-islr-1st-scratch-vidaug-v1: {arch: kaggle-islr-1st}
+  kaggle-islr-1st-ft-vidaug-v1: {arch: kaggle-islr-1st, init: kaggle-islr-1st}
+  openhands-slgcn-scratch-vidaug-v1: {arch: openhands-slgcn}
+  openhands-slgcn-wlasl-ft-vidaug-v1: {arch: openhands-slgcn, init: openhands-wlasl-slgcn}
+  i3d-scratch-vidaug-v1: {arch: i3d}
+  i3d-ft-vidaug-v1: {arch: i3d, init: asl-citizen-i3d}
+  i3d-wlasl-ft-vidaug-v1: {arch: i3d, init: wlasl-i3d}

@@ -37,7 +37,7 @@ from asl_ml.data import (
     read_split,
 )
 from asl_ml.landmarks import load_npz
-from asl_ml.preprocess import CONFIGS_DIR, load_keypoint_set, preprocess
+from asl_ml.preprocess import CONFIGS_DIR, model_input
 from asl_ml.train import pick_device
 
 N_BOOT = 1000
@@ -45,15 +45,11 @@ DEGRADATIONS_CONFIG = CONFIGS_DIR / "degradations.yaml"
 
 
 def predict_probs(model, cfg: dict, paths: list[Path], device, batch_size: int = 64) -> np.ndarray:
-    kps = load_keypoint_set(cfg["keypoint_set"])
+    if cfg.get("num_frames") is None:  # variable-length input: one clip at a time, unpadded
+        batch_size = 1
     out = []
     for i in range(0, len(paths), batch_size):
-        x = np.stack(
-            [
-                preprocess(load_npz(p)[0], kps, cfg["normalization"], cfg["num_frames"])
-                for p in paths[i : i + batch_size]
-            ]
-        )
+        x = np.stack([model_input(load_npz(p)[0], cfg) for p in paths[i : i + batch_size]])
         with torch.no_grad():
             logits = model(torch.from_numpy(x).to(device))
         out.append(torch.softmax(logits.float(), 1).cpu().numpy())

@@ -48,6 +48,7 @@ from asl_ml.evaluate import (
     topk_correct,
     write_tables,
 )
+from asl_ml.kaggle_islr import kaggle_input
 from asl_ml.landmarks import Landmarks, load_npz, part_slice
 from asl_ml.preprocess import CONFIGS_DIR, load_keypoint_set
 from asl_ml.train import pick_device
@@ -309,6 +310,13 @@ def openhands_pose_input(lm: Landmarks) -> np.ndarray:
     return d.astype(np.float32)
 
 
+INPUTS = {
+    "asl_citizen_pose": asl_citizen_pose_input,
+    "openhands_pose": openhands_pose_input,
+    "kaggle_islr": kaggle_input,
+}
+
+
 class PoseGCN:
     """ST-GCN (our asl_ml.models.STGCN, which is a port of the same architecture; the released
     state dicts load into it after renaming keys) or OpenHands SL-GCN (vendored)."""
@@ -347,20 +355,26 @@ class _NCTV(torch.nn.Module):
         return self.decoder(self.encoder(x.permute(0, 3, 1, 2).contiguous()))
 
 
-def _slgcn_from_state_dict(sd: dict) -> torch.nn.Module:
+def _slgcn(num_classes: int) -> torch.nn.Module:
     from asl_ml.external.openhands_decoupled_gcn import FC, DecoupledGCN
 
     edges = load_keypoint_set("openhands27").inward_edges
-    sd = {k.removeprefix("model."): v for k, v in sd.items()}
-    net = _NCTV(
+    return _NCTV(
         DecoupledGCN(in_channels=2, graph_args={"num_nodes": 27, "inward_edges": edges}),
-        FC(n_features=256, num_class=sd["decoder.classifier.weight"].shape[0], dropout_ratio=0),
+        FC(n_features=256, num_class=num_classes, dropout_ratio=0),
     )
+
+
+def _slgcn_from_state_dict(sd: dict) -> torch.nn.Module:
+    sd = {k.removeprefix("model."): v for k, v in sd.items()}
+    net = _slgcn(sd["decoder.classifier.weight"].shape[0])
     net.load_state_dict(sd)
     return net
 
 
-def i3d_input(frames_rgb: list[np.ndarray], all_frames: bool = False) -> np.ndarray:
+def i3d_input(
+    frames_rgb: list[np.ndarray], all_frames: bool = False, rng: np.random.Generator | None = None
+) -> np.ndarray:
     """I3D input (3, T, 224, 224) float32 in [-1, 1] from decoded frames.
 
     Default: port of ASL-citizen-code I3D/aslcitizen_dataset.py (load_rgb_frames_from_video,
@@ -370,7 +384,8 @@ def i3d_input(frames_rgb: list[np.ndarray], all_frames: bool = False) -> np.ndar
     (code/I3D/datasets/nslt_dataset_all.py). In both, frames are resized as in the training
     loaders (to 256x256 when larger, up to a 226 short side when smaller; the WLASL test loader
     skips the downscale because its videos were pre-resized) and, like the originals (cv2 frames
-    without conversion), channels are BGR."""
+    without conversion), channels are BGR. With rng (training): the ASL Citizen train transforms
+    RandomCrop(224) + RandomHorizontalFlip instead of the center crop."""
     import cv2
 
     n = len(frames_rgb)
@@ -396,8 +411,14 @@ def i3d_input(frames_rgb: list[np.ndarray], all_frames: bool = False) -> np.ndar
     if len(x) < min_frames:
         x = np.concatenate([x, np.repeat(x[-1:], min_frames - len(x), 0)])
     _, hh, ww, _ = x.shape
-    i, j = int(round((hh - 224) / 2.0)), int(round((ww - 224) / 2.0))
-    return x[:, i : i + 224, j : j + 224].transpose(3, 0, 1, 2).copy()
+    if rng is None:
+        i, j = int(round((hh - 224) / 2.0)), int(round((ww - 224) / 2.0))
+    else:
+        i, j = int(rng.integers(0, hh - 224 + 1)), int(rng.integers(0, ww - 224 + 1))
+    x = x[:, i : i + 224, j : j + 224]
+    if rng is not None and rng.random() < 0.5:
+        x = x[:, :, ::-1]
+    return x.transpose(3, 0, 1, 2).copy()
 
 
 class I3D:
