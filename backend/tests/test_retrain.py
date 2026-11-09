@@ -96,6 +96,74 @@ def test_pad_collate_pads_end_with_value():
     assert x.shape == (2, 3, 2) and (x[1, 1:] == PAD).all() and y.tolist() == [1, 2]
 
 
+def test_max_lengths_cover_alternates_and_speed(tmp_path):
+    path = tmp_path / "clip.npz"
+    save_npz(path, fake_landmarks(20), 30.0)
+    alt_dir = tmp_path / "alt"
+    alt_dir.mkdir()
+    save_npz(alt_dir / "clip.npz", fake_landmarks(30), 30.0)
+    arch = rt.landmark_arch("openhands-stgcn")
+    aug = Augment(speed=(0.75, 1.25), seed=0)
+    ds = rt.RetrainDataset([Item(path, 0, "s")], arch, aug, [alt_dir], p_alt=1.0, seed=1)
+    assert ds.max_lengths().tolist() == [38]  # round(30 * 1.25)
+    assert all(len(ds[0][0]) <= 38 for _ in range(50))
+    assert rt.RetrainDataset([Item(path, 0, "s")], arch).max_lengths().tolist() == [20]
+
+
+def grouped_batches(lengths, batch_size=8, max_frames=400, seed=0, epochs=1):
+    sampler = rt.LengthGroupedBatches(np.array(lengths), batch_size, max_frames, seed)
+    return [list(sampler) for _ in range(epochs)]
+
+
+def synthetic_lengths():
+    return np.random.default_rng(1).integers(10, 120, 300).tolist() + [300, 700]
+
+
+def test_length_grouped_batches_use_every_clip_within_the_limits():
+    lengths = synthetic_lengths()
+    [batches] = grouped_batches(lengths)
+    assert sorted(i for b in batches for i in b) == list(range(len(lengths)))
+    for b in batches:
+        assert len(b) <= 8
+        assert len(b) * max(lengths[i] for i in b) <= 400 or len(b) == 1
+
+
+def test_length_grouped_batches_keep_an_oversized_clip_alone():
+    lengths = synthetic_lengths()
+    [batches] = grouped_batches(lengths)
+    assert [len(lengths) - 1] in batches  # 700 frames > the 400 limit, not dropped or cut
+
+
+def test_length_grouped_batches_group_by_length():
+    lengths = synthetic_lengths()[:300]
+    [batches] = grouped_batches(lengths, max_frames=10_000)
+    ragged = np.mean([max(lengths[i] for i in b) - min(lengths[i] for i in b) for b in batches])
+    assert ragged < 0.5 * (max(lengths) - min(lengths))
+
+
+def test_length_grouped_batches_reshuffle_each_epoch_and_repeat_for_a_seed():
+    lengths = synthetic_lengths()
+    first, second = grouped_batches(lengths, epochs=2)
+    assert first != second
+    assert grouped_batches(lengths, epochs=2) == [first, second]
+    assert grouped_batches(lengths, seed=1)[0] != first
+
+
+def test_length_grouped_batches_drive_a_dataloader():
+    data = [(torch.ones(t, 2), 0) for t in [5, 40, 6, 41, 7, 42]]
+    sampler = rt.LengthGroupedBatches(np.array([len(x) for x, _ in data]), 3, 90, 0)
+    dl = torch.utils.data.DataLoader(data, batch_sampler=sampler, collate_fn=rt.pad_collate(0.0))
+    shapes = [x.shape[:2] for x, _ in dl]
+    assert sum(n for n, _ in shapes) == 6
+    assert all(n * t <= 90 or n == 1 for n, t in shapes)
+
+
+def test_only_openhands_and_slgcn_retrains_set_a_frame_limit():
+    arch_train = rt.load_rcfg()["arch_train"]
+    limited = {a for a, tc in arch_train.items() if "max_frames_per_batch" in tc}
+    assert limited == {"openhands-stgcn", "openhands-slgcn"}
+
+
 def test_server_refuses_comparison_only_models(tmp_path):
     (tmp_path / "config.json").write_text('{"comparison_only": true}', encoding="utf-8")
     with pytest.raises(ValueError, match="comparison-only"):

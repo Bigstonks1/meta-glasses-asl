@@ -185,6 +185,18 @@ class RetrainDataset:
     def __len__(self) -> int:
         return len(self.items)
 
+    def max_lengths(self) -> np.ndarray:
+        """Upper bound of each sample's frame count: its longest version, sped up the most."""
+        speed = self.augment.speed if self.augment is not None else None
+        hi = speed[1] if speed else 1.0
+        return np.array(
+            [
+                round(max(len(v) for v in (c, *a)) * hi)
+                for c, a in zip(self.clips, self.alternates, strict=True)
+            ],
+            np.int64,
+        )
+
     def _augmented(self, x: np.ndarray) -> np.ndarray:
         center, width = shoulder_frame(x[:, self.shoulders[0]], x[:, self.shoulders[1]])
         return self.augment((x - center) / width, self.kps) * width + center
@@ -211,6 +223,37 @@ def pad_collate(pad: float) -> Callable:
         return torch.stack(padded), torch.from_numpy(np.array(ys, np.int64))
 
     return collate
+
+
+class LengthGroupedBatches:
+    """Batch sampler for variable-length clips, which a batch pads to its longest: clips of similar
+    length together, and batch size x longest clip (from `lengths`, upper bounds) at most
+    `max_frames`, so memory stays bounded and no clip is cut. A clip over the limit gets a batch of
+    its own. Each epoch: shuffle, cut into pools of 8 batches, sort each pool by length, cut it
+    into batches, and shuffle the batches. Every clip is used; batch sizes vary."""
+
+    def __init__(self, lengths: np.ndarray, batch_size: int, max_frames: int, seed: int):
+        self.lengths, self.batch_size, self.max_frames = lengths, batch_size, max_frames
+        self.rng = np.random.default_rng(seed)
+
+    def __iter__(self):
+        order = self.rng.permutation(len(self.lengths))
+        pool_size = self.batch_size * 8
+        batches = []
+        for start in range(0, len(order), pool_size):
+            pool = order[start : start + pool_size]
+            batch: list[int] = []
+            for i in pool[np.argsort(-self.lengths[pool], kind="stable")].tolist():
+                longest = self.lengths[batch[0]] if batch else 0
+                if batch and (
+                    len(batch) == self.batch_size or (len(batch) + 1) * longest > self.max_frames
+                ):
+                    batches.append(batch)
+                    batch = []
+                batch.append(i)
+            batches.append(batch)
+        for j in self.rng.permutation(len(batches)).tolist():
+            yield batches[j]
 
 
 # --- video data ---------------------------------------------------------------------------------
@@ -424,13 +467,23 @@ def train_landmarks(rcfg: dict, args, device, data_dir: Path, arts: Path) -> Pat
         f"train {len(train_ds)} clips ({n_alt} degraded versions); val {len(val_items)}", flush=True
     )
     collate = None if arch.num_frames else pad_collate(arch.pad)
+    if "max_frames_per_batch" in tc:
+        batching = {
+            "batch_sampler": LengthGroupedBatches(
+                train_ds.max_lengths(), tc["batch_size"], tc["max_frames_per_batch"], seed
+            )
+        }
+    else:
+        batching = {
+            "batch_size": tc["batch_size"],
+            "shuffle": True,
+            "generator": torch.Generator().manual_seed(seed),
+            "drop_last": len(train_ds) > tc["batch_size"],
+        }
     train_dl = DataLoader(
         train_ds,
-        tc["batch_size"],
-        shuffle=True,
-        generator=torch.Generator().manual_seed(seed),
-        drop_last=len(train_ds) > tc["batch_size"],
         collate_fn=collate,
+        **batching,
         pin_memory=device.type == "cuda",
     )
     # Validate exactly as the test split is evaluated: variable-length clips one at a time.

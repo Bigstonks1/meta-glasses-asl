@@ -10,8 +10,15 @@ ft_backbone_lr_mult: 0.1
 # Overrides of the base config's train block, where a model cannot run it on an 8 GB GPU.
 # SL-GCN needs > 8 GB at batch 64 (11.4 GB measured at T=150); 32 is its published batch size,
 # and 100 epochs would take over a day each on this GPU.
+# max_frames_per_batch (OpenHands inputs have no frame cap): length-grouped batches of at most this
+# many padded frames (batch size x longest clip, asl_ml.retrain.LengthGroupedBatches); no clip is cut.
+# Measured peak reserved GPU memory, forward + backward + AdamW on the longest real batch (RTX 4060,
+# 8 GB; the desktop uses about 0.5): ST-GCN 4.6 GB at 14400 (6.1 at 19200, about the same batches per
+# epoch), SL-GCN 5.9 GB at 4800 (7.8 at 6400). The longest possible clip alone (830 frames: 664 x the
+# speed augmentation's 1.25) needs 0.3 GB on ST-GCN and 1.2 GB on SL-GCN.
 arch_train:
-  openhands-slgcn: {batch_size: 32, epochs: 30}
+  openhands-stgcn: {max_frames_per_batch: 14400}
+  openhands-slgcn: {batch_size: 32, epochs: 30, max_frames_per_batch: 4800}
 # I3D: the base config's 100 epochs do not fit on one laptop GPU; ASL Citizen I3D's optimizer
 # settings, epochs set from the measured epoch time.
 i3d_train:
