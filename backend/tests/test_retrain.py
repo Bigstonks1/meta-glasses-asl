@@ -164,6 +164,15 @@ def test_only_openhands_and_slgcn_retrains_set_a_frame_limit():
     assert limited == {"openhands-stgcn", "openhands-slgcn"}
 
 
+def test_dropgraph_leaves_a_fully_dropped_batch_finite(monkeypatch):
+    from asl_ml.external.openhands_decoupled_gcn import DropGraphSpatial, DropGraphTemporal
+
+    monkeypatch.setattr(torch, "bernoulli", lambda p: torch.ones_like(p))
+    x = torch.ones(1, 2, 5, 27)
+    assert torch.equal(DropGraphTemporal(41).train()(x, 0.9), x)
+    assert torch.equal(DropGraphSpatial(27, 1.92).train()(x, 0.9, torch.ones(27, 27)), x)
+
+
 def test_server_refuses_comparison_only_models(tmp_path):
     (tmp_path / "config.json").write_text('{"comparison_only": true}', encoding="utf-8")
     with pytest.raises(ValueError, match="comparison-only"):

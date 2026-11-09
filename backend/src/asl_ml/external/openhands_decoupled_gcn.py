@@ -121,6 +121,8 @@ class DropGraphTemporal(nn.Module):
             M, kernel_size=[self.block_size], stride=1, padding=self.block_size // 2
         )
         mask = (1 - m_sum).to(device=m_sum.device, dtype=m_sum.dtype)
+        if mask.sum() == 0:  # the whole clip was dropped: the return below would divide by 0
+            return x
         return (
             (input1 * mask * mask.numel() / mask.sum())
             .view(n, c, v, t)
@@ -152,6 +154,8 @@ class DropGraphSpatial(nn.Module):
         M[M < 0.5] = 0.0
 
         mask = (1 - M).view(n, 1, 1, self.num_points)
+        if mask.sum() == 0:  # every point was dropped: the return below would divide by 0
+            return x
         return x * mask * mask.numel() / mask.sum()
 
 
