@@ -11,6 +11,7 @@ same table as markdown (results come from the eval CSVs, never hand-typed).
 import argparse
 import csv
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -20,6 +21,7 @@ from asl_ml.preprocess import CONFIGS_DIR
 
 REFERENCE = "transformer-hpl-vidaug-v1"
 CONDITIONS = ("clean", "glasses_like")
+START_RE = re.compile(r"^=== (\S+) \(", re.M)  # "=== skip <id> (" and "=== all done (" do not match
 
 
 def label(run_id: str) -> str:
@@ -39,10 +41,15 @@ def read_results(csv_path: Path) -> dict[str, dict]:
 
 
 def status(run_id: str, arts: Path, log_text: str) -> str:
-    if f"FAILED {run_id}" in log_text:
+    """From the log's latest start of each run: an earlier FAILED line is history, and only the
+    most recently started run can be active, whatever train_log.jsonl an earlier attempt left."""
+    starts = {m[1]: m.start() for m in START_RE.finditer(log_text)}  # last start of each run
+    if run_id in starts and log_text.rfind(f"FAILED {run_id}") > starts[run_id]:
         return "failed"
     if (arts / "eval" / run_id / "results.csv").is_file():
         return "done"
+    if not starts or max(starts, key=starts.get) != run_id:
+        return "waiting"
     model_dir = arts / "models" / run_id
     tlog = model_dir / "train_log.jsonl"
     if not tlog.is_file():

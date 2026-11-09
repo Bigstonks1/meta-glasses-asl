@@ -11,7 +11,7 @@ from asl_ml.data import Item
 from asl_ml.degrade_videos import saved_video
 from asl_ml.kaggle_islr import PAD, POINTS, KaggleNet, kaggle_input
 from asl_ml.landmarks import N_POINTS, PARTS, Landmarks, save_npz
-from asl_ml.retrain_progress import label, run_ids
+from asl_ml.retrain_progress import label, run_ids, status
 from asl_server.artifact import load_artifact
 
 
@@ -171,6 +171,29 @@ def test_dropgraph_leaves_a_fully_dropped_batch_finite(monkeypatch):
     x = torch.ones(1, 2, 5, 27)
     assert torch.equal(DropGraphTemporal(41).train()(x, 0.9), x)
     assert torch.equal(DropGraphSpatial(27, 1.92).train()(x, 0.9, torch.ones(27, 27)), x)
+
+
+def fake_run(arts, run_id, epochs):
+    d = arts / "models" / run_id
+    d.mkdir(parents=True)
+    (d / "train_config.yaml").write_text("train: {epochs: 30}\n", encoding="utf-8")
+    (d / "train_log.jsonl").write_text('{"epoch": 1}\n' * epochs, encoding="utf-8")
+
+
+def test_status_uses_each_runs_latest_start(tmp_path):
+    fake_run(tmp_path, "a", 2)  # failed once, restarted, training now
+    fake_run(tmp_path, "b", 5)  # leftover log from a stopped attempt, queued behind a
+    (tmp_path / "eval" / "c").mkdir(parents=True)
+    (tmp_path / "eval" / "c" / "results.csv").write_text("x", encoding="utf-8")
+    log = (
+        "=== a (Mon 11:02) ===\nFAILED a\n=== b (Mon 11:20) ===\n"
+        "=== skip c (results exist)\n=== a (Mon 13:38) ===\n"
+    )
+    assert status("a", tmp_path, log) == "training epoch 2 of 30"
+    assert status("b", tmp_path, log) == "waiting"
+    assert status("c", tmp_path, log) == "done"
+    assert status("d", tmp_path, log) == "waiting"
+    assert status("a", tmp_path, log + "FAILED a\n") == "failed"
 
 
 def test_server_refuses_comparison_only_models(tmp_path):
