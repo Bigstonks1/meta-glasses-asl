@@ -1,0 +1,15 @@
+{
+  "temperature": 0.735677446881241,
+  "fitted_on": "asl_citizen/splits/val.csv (landmarks/asl_citizen/clean)",
+  "val_clips": 949,
+  "before": {
+    "nll": 0.5782926678657532,
+    "ece": 0.11319987969698718
+  },
+  "after": {
+    "nll": 0.47348862886428833,
+    "ece": 0.040683514388519526
+  },
+  "uncalibrated_model": "model_uncalibrated.pt",
+  "fitted_at": "2026-11-08T18:55:50Z"
+}

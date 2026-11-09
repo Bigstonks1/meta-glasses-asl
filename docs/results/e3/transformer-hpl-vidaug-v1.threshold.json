@@ -1,0 +1,7 @@
+{
+  "target_precision": 0.95,
+  "threshold": 0.6739184260368347,
+  "val_precision": 0.9506462984723855,
+  "val_coverage": 0.8967334035827187,
+  "val_clips": 949
+}
