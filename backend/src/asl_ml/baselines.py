@@ -391,8 +391,10 @@ def i3d_input(frames_rgb: list[np.ndarray], all_frames: bool = False) -> np.ndar
             img = cv2.resize(img, (math.ceil(w * (256 / w)), math.ceil(h * (256 / h))))
         frames.append((img / 255.0) * 2 - 1)
     x = np.asarray(frames, np.float32)
-    if not all_frames and len(x) < 64:
-        x = np.concatenate([x, np.repeat(x[-1:], 64 - len(x), 0)])
+    # all_frames: 9 is the fewest frames I3D's pooling accepts (it crashes on shorter clips).
+    min_frames = 9 if all_frames else 64
+    if len(x) < min_frames:
+        x = np.concatenate([x, np.repeat(x[-1:], min_frames - len(x), 0)])
     _, hh, ww, _ = x.shape
     i, j = int(round((hh - 224) / 2.0)), int(round((ww - 224) / 2.0))
     return x[:, i : i + 224, j : j + 224].transpose(3, 0, 1, 2).copy()

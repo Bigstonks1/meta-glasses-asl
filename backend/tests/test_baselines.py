@@ -143,6 +143,7 @@ def test_i3d_input_shape_and_range():
     assert x[0, 0, 0, 0] == pytest.approx(30 / 255 * 2 - 1)  # BGR like cv2
     assert bl.i3d_input(frames[:10]).shape == (3, 64, 224, 224)  # padded
     assert bl.i3d_input(frames, all_frames=True).shape == (3, 100, 224, 224)
+    assert bl.i3d_input(frames[:3], all_frames=True).shape == (3, 9, 224, 224)  # I3D minimum
 
 
 def test_manifest_entries_are_complete():
