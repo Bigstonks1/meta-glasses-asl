@@ -15,8 +15,9 @@ its baseline only in training data and initialization, not in how a clip reaches
 
 Comparison-only: never served; a run id containing "wlasl" marks a WLASL-initialized model.
 Writes <artifacts>/models/<id>/ (train_log.jsonl as asl_ml.train, so asl_ml.watch works) and
-<artifacts>/eval/<id>/results.{md,csv}. Video is degraded on the fly; nothing but the model and
-its logs is written (no per-epoch checkpoints).
+<artifacts>/eval/<id>/results.{md,csv}. I3D trains on the degraded videos saved by
+asl_ml.degrade_videos (run it first); val and test video are degraded on the fly. No per-epoch
+checkpoints.
 """
 
 import argparse
@@ -49,6 +50,7 @@ from asl_ml.data import (
     read_split,
 )
 from asl_ml.degrade import load_conditions
+from asl_ml.degrade_videos import saved_video
 from asl_ml.extract import read_video_rgb
 from asl_ml.kaggle_islr import PAD, POINTS, KaggleNet, load_tflite_member
 from asl_ml.landmarks import N_POINTS, PARTS, Landmarks, load_npz
@@ -215,13 +217,15 @@ def pad_collate(pad: float) -> Callable:
 
 
 class VideoDataset:
-    """(I3D input, label). Train: with probability p, one of the conditions that exist for the
-    clip (that have landmarks, as the landmark models), degraded on the fly, then random crop
-    and flip. Eval: `condition`, center crop."""
+    """(I3D input, label). Train: with probability p, the saved video (asl_ml.degrade_videos)
+    of one of the clip's conditions, else the clean video; then random crop and flip.
+    Eval: `condition`, degraded on the fly, center crop."""
 
-    def __init__(self, items, degradations, train: bool, p=0.0, condition="clean", seed=0):
+    def __init__(
+        self, items, degradations, train: bool, p=0.0, condition="clean", seed=0, saved_root=None
+    ):
         self.items, self.degradations, self.train, self.p = items, degradations, train, p
-        self.condition = condition
+        self.condition, self.saved_root = condition, saved_root
         self.rng = np.random.default_rng(seed)
 
     def __len__(self) -> int:
@@ -229,14 +233,16 @@ class VideoDataset:
 
     def __getitem__(self, i: int):
         video, stem, label, conds = self.items[i]
-        frames, fps = read_video_rgb(video)
-        cond = self.condition
         if self.train:
-            use = bool(conds) and self.rng.random() < self.p
-            cond = conds[self.rng.integers(len(conds))] if use else "clean"
-        if cond != "clean":
-            frames, fps = self.degradations[cond](frames, fps, stem)
-        return torch.from_numpy(bl.i3d_input(frames, rng=self.rng if self.train else None)), label
+            if conds and self.rng.random() < self.p:
+                cond = conds[self.rng.integers(len(conds))]
+                video = saved_video(self.saved_root, cond, stem)
+            frames, _ = read_video_rgb(video)
+            return torch.from_numpy(bl.i3d_input(frames, rng=self.rng)), label
+        frames, fps = read_video_rgb(video)
+        if self.condition != "clean":
+            frames, fps = self.degradations[self.condition](frames, fps, stem)
+        return torch.from_numpy(bl.i3d_input(frames)), label
 
 
 def _video_worker_init(_):
@@ -493,6 +499,16 @@ def train_video(rcfg: dict, args, device, data_dir: Path, arts: Path) -> Path:
         video_items(read_split(splits / "train.csv"), g2l, data_dir, cond_dirs), args.limit
     )
     val_items = _limit(video_items(read_split(splits / "val.csv"), g2l, data_dir, []), args.limit)
+    missing = [
+        f"{c}/{it[1]}"
+        for it in train_items
+        for c in it[3]
+        if not saved_video(data_dir, c, it[1]).is_file()
+    ]
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} saved videos missing, e.g. {missing[0]}; run degrade_videos"
+        )
     degradations = load_conditions()
     loader_kw = dict(
         num_workers=tc["num_workers"],
@@ -500,7 +516,9 @@ def train_video(rcfg: dict, args, device, data_dir: Path, arts: Path) -> Path:
         worker_init_fn=_video_worker_init if tc["num_workers"] else None,
         pin_memory=device.type == "cuda",
     )
-    train_ds = VideoDataset(train_items, degradations, True, float(vid["p"]), seed=seed + 1)
+    train_ds = VideoDataset(
+        train_items, {}, True, float(vid["p"]), seed=seed + 1, saved_root=data_dir
+    )
     train_dl = DataLoader(
         train_ds,
         tc["batch_size"],
