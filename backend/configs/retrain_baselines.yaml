@@ -28,7 +28,12 @@ i3d_train:
   weight_decay: 1.0e-8
   label_smoothing: 0.1
   amp: true
-  num_workers: 8
+  # Host memory: 8 workers x prefetch 2 with a pinned val batch of 12 (460 MB each) ran free RAM to
+  # 0 at validation and hit a CUDA out-of-memory in pinning. Val and test scores do not depend on
+  # these loader settings (eval mode, one fixed-size clip per sample).
+  num_workers: 4
+  prefetch_factor: 1
+  val_batch_size: 6  # val and test loaders; not pinned
 runs:
   # init: entry of external_baselines.yaml to start from (weights checked against its sha256).
   # Cheap models first, so results arrive early.

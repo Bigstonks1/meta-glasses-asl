@@ -196,6 +196,13 @@ def test_status_uses_each_runs_latest_start(tmp_path):
     assert status("a", tmp_path, log + "FAILED a\n") == "failed"
 
 
+def test_i3d_eval_loader_uses_the_low_memory_settings():
+    tc = rt.load_rcfg()["i3d_train"]
+    assert (tc["num_workers"], tc["prefetch_factor"], tc["val_batch_size"]) == (4, 1, 6)
+    dl = rt._video_loader([], {}, "clean", tc)
+    assert (dl.batch_size, dl.num_workers, dl.prefetch_factor, dl.pin_memory) == (6, 4, 1, False)
+
+
 def test_server_refuses_comparison_only_models(tmp_path):
     (tmp_path / "config.json").write_text('{"comparison_only": true}', encoding="utf-8")
     with pytest.raises(ValueError, match="comparison-only"):

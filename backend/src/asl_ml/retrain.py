@@ -567,7 +567,7 @@ def train_video(rcfg: dict, args, device, data_dir: Path, arts: Path) -> Path:
         num_workers=tc["num_workers"],
         persistent_workers=tc["num_workers"] > 0,
         worker_init_fn=_video_worker_init if tc["num_workers"] else None,
-        pin_memory=device.type == "cuda",
+        prefetch_factor=tc["prefetch_factor"] if tc["num_workers"] else None,
     )
     train_ds = VideoDataset(
         train_items, {}, True, float(vid["p"]), seed=seed + 1, saved_root=data_dir
@@ -578,10 +578,11 @@ def train_video(rcfg: dict, args, device, data_dir: Path, arts: Path) -> Path:
         shuffle=True,
         drop_last=True,
         generator=torch.Generator().manual_seed(seed),
+        pin_memory=device.type == "cuda",
         **loader_kw,
     )
     val_dl = DataLoader(
-        VideoDataset(val_items, degradations, False), tc["batch_size"] * 2, **loader_kw
+        VideoDataset(val_items, degradations, False), tc["val_batch_size"], **loader_kw
     )
     print(f"train {len(train_ds)} clips; val {len(val_items)}", flush=True)
 
@@ -614,9 +615,10 @@ def train_video(rcfg: dict, args, device, data_dir: Path, arts: Path) -> Path:
 def _video_loader(items, degradations, cond: str, tc: dict) -> DataLoader:
     return DataLoader(
         VideoDataset(items, degradations, False, condition=cond),
-        tc["batch_size"] * 2,
+        tc["val_batch_size"],
         num_workers=tc["num_workers"],
         worker_init_fn=_video_worker_init if tc["num_workers"] else None,
+        prefetch_factor=tc["prefetch_factor"] if tc["num_workers"] else None,
     )
 
 
