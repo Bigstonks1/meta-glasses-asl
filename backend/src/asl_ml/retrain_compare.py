@@ -1,6 +1,7 @@
 """Comparison tables: each comparison retrain (asl_ml.retrain) against transformer-hpl-vidaug-v1.
 
-    python -m asl_ml.retrain_compare --exclude openhands-slgcn-scratch-vidaug-v1
+    python -m asl_ml.retrain_compare --exclude openhands-slgcn-scratch-vidaug-v1 \
+        --exclude openhands-slgcn-wlasl-ft-vidaug-v1    # the two 30-epoch SL-GCN runs
 
 For clean and glasses_like test clips: top-1/top-5 with 95% bootstrap CIs for the run and for ours
 on the clips both were evaluated on, and the paired 95% bootstrap CI of ext - ours
