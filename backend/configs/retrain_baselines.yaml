@@ -45,6 +45,8 @@ runs:
   kaggle-islr-1st-ft-vidaug-v1: {arch: kaggle-islr-1st, init: kaggle-islr-1st}
   openhands-slgcn-scratch-vidaug-v1: {arch: openhands-slgcn}
   openhands-slgcn-wlasl-ft-vidaug-v1: {arch: openhands-slgcn, init: openhands-wlasl-slgcn}
+  # The 30-epoch run above is under-trained; same settings for 100 epochs (train: run overrides).
+  openhands-slgcn-scratch-e100-vidaug-v1: {arch: openhands-slgcn, train: {epochs: 100}}
   i3d-scratch-vidaug-v1: {arch: i3d}
   i3d-ft-vidaug-v1: {arch: i3d, init: asl-citizen-i3d}
   i3d-wlasl-ft-vidaug-v1: {arch: i3d, init: wlasl-i3d}

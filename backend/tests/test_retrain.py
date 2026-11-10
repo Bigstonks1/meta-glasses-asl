@@ -52,7 +52,7 @@ def test_kaggle_net_padded_batch_matches_unpadded(t):
 def test_every_run_is_consistently_named_and_labeled():
     rcfg = rt.load_rcfg()
     runs = rcfg["runs"]
-    assert len(runs) == 11
+    assert len(runs) == 12
     for rid, r in runs.items():
         wlasl = r.get("init", "").startswith(("openhands-wlasl", "wlasl"))
         assert ("wlasl" in rid) == wlasl, rid
@@ -201,6 +201,18 @@ def test_i3d_eval_loader_uses_the_low_memory_settings():
     assert (tc["num_workers"], tc["prefetch_factor"], tc["val_batch_size"]) == (4, 1, 6)
     dl = rt._video_loader([], {}, "clean", tc)
     assert (dl.batch_size, dl.num_workers, dl.prefetch_factor, dl.pin_memory) == (6, 4, 1, False)
+
+
+def test_slgcn_e100_run_differs_from_the_30_epoch_run_only_in_epochs():
+    rcfg = rt.load_rcfg()
+    arch = rt.landmark_arch("openhands-slgcn")
+    short = rt.landmark_train_config(rcfg, rcfg["runs"]["openhands-slgcn-scratch-vidaug-v1"], arch)
+    long = rt.landmark_train_config(
+        rcfg, rcfg["runs"]["openhands-slgcn-scratch-e100-vidaug-v1"], arch
+    )
+    assert (short["epochs"], long["epochs"]) == (30, 100)
+    assert {**long, "epochs": 30} == short
+    assert long["max_frames_per_batch"] == 4800 and long["batch_size"] == 32
 
 
 def test_server_refuses_comparison_only_models(tmp_path):

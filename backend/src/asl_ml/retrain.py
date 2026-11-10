@@ -434,16 +434,23 @@ def _write_config(out: Path, model_id: str, arch_name: str, arch: Arch | None) -
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 
+def landmark_train_config(rcfg: dict, run: dict, arch: Arch) -> dict:
+    """The base config's train block, then arch_train for the architecture, then the run's own
+    `train` overrides."""
+    return {
+        **rcfg["base"]["train"],
+        "amp": rcfg["base"]["train"]["amp"] and arch.amp,
+        **(rcfg.get("arch_train") or {}).get(run["arch"], {}),
+        **run.get("train", {}),
+    }
+
+
 def train_landmarks(rcfg: dict, args, device, data_dir: Path, arts: Path) -> Path:
     run, base = rcfg["runs"][args.run], rcfg["base"]
     arch = landmark_arch(run["arch"])
     seed = int(base.get("seed", 0))
     seed_everything(seed)
-    tc = {
-        **base["train"],
-        "amp": base["train"]["amp"] and arch.amp,
-        **(rcfg.get("arch_train") or {}).get(run["arch"], {}),
-    }
+    tc = landmark_train_config(rcfg, run, arch)
     if args.epochs is not None:
         tc["epochs"] = args.epochs
     vocab_path = CONFIGS_DIR / base["data"]["vocab"]
