@@ -12,6 +12,7 @@ import io
 import math
 import random
 import time
+from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
@@ -19,7 +20,7 @@ from PIL import Image, ImageStat
 
 from asl_ml import holistic, landmarks
 from asl_ml.landmarks import Landmarks, part_slice
-from asl_ml.preprocess import load_keypoint_set, preprocess
+from asl_ml.preprocess import KeypointSet, load_keypoint_set, preprocess
 from asl_server.artifact import ModelArtifact
 from asl_server.schemas import LandmarkFrame, Prediction, RecognitionResult, StageTimings
 
@@ -33,9 +34,21 @@ class LandmarkExtractor(Protocol):
 
 
 class Classifier(Protocol):
-    def predict(self, lm: Landmarks) -> list[float]:
-        """Return one probability per class (sums to 1)."""
+    kps: KeypointSet
+
+    def prepare(self, lm: Landmarks) -> np.ndarray:
+        """Landmarks -> the model-input tensor (num_frames, K, 2), per config.json."""
         ...
+
+    def predict(self, x: np.ndarray) -> list[float]:
+        """Return one probability per class (sums to 1) for a prepare() output."""
+        ...
+
+
+def _preparer(artifact: ModelArtifact):
+    cfg = artifact.config
+    kps = load_keypoint_set(cfg["keypoint_set"])
+    return kps, cfg["normalization"], int(cfg["num_frames"])
 
 
 class HolisticLandmarkExtractor:
@@ -74,13 +87,17 @@ EXTRACTORS = {"holistic": HolisticLandmarkExtractor, "stub": StubLandmarkExtract
 
 
 class FakeClassifier:
-    """Deterministic fake: same landmarks in -> same probabilities out."""
+    """Deterministic fake over the real model input: same tensor in -> same probabilities out."""
 
-    def __init__(self, num_classes: int):
-        self.num_classes = num_classes
+    def __init__(self, artifact: ModelArtifact):
+        self.num_classes = len(artifact.labels)
+        self.kps, self.normalization, self.num_frames = _preparer(artifact)
 
-    def predict(self, lm: Landmarks) -> list[float]:
-        rng = random.Random(hashlib.sha256(np.nan_to_num(lm.xyz, nan=-1.0).tobytes()).digest())
+    def prepare(self, lm: Landmarks) -> np.ndarray:
+        return preprocess(lm, self.kps, self.normalization, self.num_frames)
+
+    def predict(self, x: np.ndarray) -> list[float]:
+        rng = random.Random(hashlib.sha256(x.tobytes()).digest())
         logits = [rng.gauss(0, 1) * rng.uniform(0.5, 4.0) for _ in range(self.num_classes)]
         m = max(logits)
         exps = [math.exp(x - m) for x in logits]
@@ -97,10 +114,7 @@ class TorchScriptClassifier:
         self.torch = torch
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model = torch.jit.load(str(artifact.weights_file), map_location=self.device).eval()
-        cfg = artifact.config
-        self.kps = load_keypoint_set(cfg["keypoint_set"])
-        self.normalization = cfg["normalization"]
-        self.num_frames = int(cfg["num_frames"])
+        self.kps, self.normalization, self.num_frames = _preparer(artifact)
         n = len(artifact.labels)
         out = self._logits(np.zeros((self.num_frames, self.kps.size, 2), np.float32))
         if out.shape[-1] != n:
@@ -110,15 +124,17 @@ class TorchScriptClassifier:
         with self.torch.no_grad():
             return self.model(self.torch.from_numpy(x)[None].to(self.device)).float()
 
-    def predict(self, lm: Landmarks) -> list[float]:
-        x = preprocess(lm, self.kps, self.normalization, self.num_frames)
+    def prepare(self, lm: Landmarks) -> np.ndarray:
+        return preprocess(lm, self.kps, self.normalization, self.num_frames)
+
+    def predict(self, x: np.ndarray) -> list[float]:
         return self.torch.softmax(self._logits(x)[0], 0).cpu().tolist()
 
 
 def load_classifier(artifact: ModelArtifact) -> Classifier:
     weights = artifact.weights_file
     if weights is None:
-        return FakeClassifier(num_classes=len(artifact.labels))
+        return FakeClassifier(artifact)
     if weights.suffix == ".onnx":
         raise NotImplementedError("model.onnx is not supported yet; export TorchScript model.pt")
     return TorchScriptClassifier(artifact)
@@ -137,6 +153,16 @@ def decode_jpegs(blobs: list[bytes]) -> list[Image.Image]:
     return images
 
 
+@dataclass
+class Trace:
+    """What one frames request computed: decoded frames, full Holistic landmarks, and the exact
+    tensor the classifier consumed (None when it wasn't run, e.g. no_hands)."""
+
+    images: list[Image.Image]
+    landmarks: Landmarks
+    model_input: np.ndarray | None
+
+
 def _ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 3)
 
@@ -151,18 +177,20 @@ class RecognitionService:
 
     def recognize_frames(
         self, blobs: list[bytes], timestamps_ms: list[int], top_k: int
-    ) -> RecognitionResult:
+    ) -> tuple[RecognitionResult, Trace]:
+        """Result plus the in-memory intermediates (for the dev debug viewer; never stored)."""
         t0 = time.perf_counter()
         images = decode_jpegs(blobs)
         decode_ms = _ms(t0)
         t1 = time.perf_counter()
         lm = self.extractor.extract(images, timestamps_ms)
         landmarks_ms = _ms(t1)
-        return self._classify(lm, top_k, t0, decode_ms, landmarks_ms)
+        result, x = self._classify(lm, top_k, t0, decode_ms, landmarks_ms)
+        return result, Trace(images, lm, x)
 
     def recognize_landmarks(self, frames: list[LandmarkFrame], top_k: int) -> RecognitionResult:
         t0 = time.perf_counter()
-        return self._classify(landmarks.from_frames(frames), top_k, t0)
+        return self._classify(landmarks.from_frames(frames), top_k, t0)[0]
 
     def _classify(
         self,
@@ -171,16 +199,18 @@ class RecognitionService:
         t0: float,
         decode_ms: float | None = None,
         landmarks_ms: float | None = None,
-    ) -> RecognitionResult:
+    ) -> tuple[RecognitionResult, np.ndarray | None]:
         hands_ratio = float(lm.hands_detected().mean())
 
         predictions: list[Prediction] = []
         inference_ms = None
+        x = None
         if hands_ratio < MIN_HANDS_RATIO:
             status, speak_text = "no_hands", FALLBACK_PHRASE
         else:
             t2 = time.perf_counter()
-            probs = self.classifier.predict(lm)
+            x = self.classifier.prepare(lm)
+            probs = self.classifier.predict(x)
             inference_ms = _ms(t2)
             ranked = sorted(range(len(probs)), key=lambda i: probs[i], reverse=True)[:top_k]
             labels = self.artifact.labels
@@ -199,7 +229,7 @@ class RecognitionService:
                 status, speak_text = "low_confidence", FALLBACK_PHRASE
 
         # request_id / client_request_id are filled in by the route.
-        return RecognitionResult(
+        result = RecognitionResult(
             request_id="",
             status=status,
             predictions=predictions,
@@ -213,3 +243,4 @@ class RecognitionService:
                 total_server_ms=_ms(t0),
             ),
         )
+        return result, x
