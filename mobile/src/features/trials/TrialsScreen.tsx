@@ -106,7 +106,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
       <ScrollView contentContainerStyle={styles.body}>
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {live ? (
-          <Capturing startedAt={state.startedAt ?? 0} />
+          <Capturing startedAt={state.startedAt} />
         ) : (
           <>
             <View style={styles.block}>

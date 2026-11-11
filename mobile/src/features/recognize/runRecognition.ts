@@ -39,6 +39,8 @@ export type RecognitionDeps = {
   requestTimeoutMs?: number;
   /** How the phone reaches the server, for the latency study (LatencyReport.network). */
   network?: LatencyReport['network'];
+  /** Called once the source is capturing (after camera start-up), when the window's clock starts. */
+  onWindowOpen?: () => void;
   /** Called once the window is closed and frames are being sent. */
   onSending?: () => void;
   /** Called as soon as the server answers, before speech starts. */
@@ -85,6 +87,7 @@ export async function runRecognition(
 
   const captureStart = now();
   await deps.source.start();
+  deps.onWindowOpen?.();
   const reason = await waitForStop(stopRequested, deps.maxWindowMs ?? MAX_WINDOW_MS);
   const captureEnd = now();
   const capture = await deps.source.stop();

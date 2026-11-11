@@ -105,8 +105,8 @@ describe('glasses source', () => {
         if (on) {
           timer = setInterval(() => {
             t += 66;
-            const fns = listeners.get('onVideoFrame') ?? new Set();
-            fns.forEach((fn) => fn({ timestamp: t, width: 360, height: 640, filePath: `/tmp/f${i++}.jpg` }));
+            const frame = { timestamp: t, width: 360, height: 640, filePath: `/tmp/f${i++}.jpg` };
+            [...(listeners.get('onVideoFrame') ?? [])].forEach((fn) => fn(frame));
           }, 1);
         }
       }),
@@ -123,6 +123,28 @@ describe('glasses source', () => {
     expect(capture.frames[0]).toEqual({ uri: 'file:///tmp/f0.jpg', t_ms: 0 }); // not re-encoded
     expect(capture.frames[1].t_ms).toBe(66);
     expect(listeners.get('onVideoFrame')?.size ?? 0).toBe(0);
+  });
+
+  it('does not open the window until the first stream frame arrives', async () => {
+    const { dat, listeners } = fakeDat();
+    let on = false;
+    const streamDat = Object.assign(dat, {
+      setFrameExport: jest.fn(async (enabled: boolean) => {
+        on = enabled;
+      }),
+    });
+    let started = false;
+    const source = createGlassesSource(streamDat, () => 0, resize);
+    const starting = source.start().then(() => (started = true));
+    for (let k = 0; k < 20; k++) await flush();
+    expect(on).toBe(true); // export is on and the stream is up, but no frame yet
+    expect(started).toBe(false);
+
+    listeners.get('onVideoFrame')?.forEach((fn) => fn({ timestamp: 1, width: 360, height: 640, filePath: '/tmp/a.jpg' }));
+    await starting;
+    expect(started).toBe(true);
+    const capture = await source.stop();
+    expect(capture.frames[0].uri).toBe('file:///tmp/a.jpg');
   });
 
   it('reports status and starts registration through the Meta AI app', async () => {

@@ -67,6 +67,7 @@ export const NOT_IN_BUILD = 'The glasses camera is not part of this build. Switc
 
 const STREAM_START_TIMEOUT_MS = 10_000;
 const SESSION_START_TIMEOUT_MS = 10_000;
+const FIRST_FRAME_TIMEOUT_MS = 5_000;
 const PHOTO_TIMEOUT_MS = 3_000;
 
 const STREAM_ERRORS: Record<string, string> = {
@@ -174,20 +175,46 @@ export function createGlassesSource(
   let sessionId = '';
 
   let endWindow: () => void = () => {};
+  let frameSub: Sub | null = null;
 
-  /** Stream frames (patched wrapper): collect each exported frame until stop() or a stream error. */
-  async function collect(d: DatNative & Required<Pick<DatNative, 'setFrameExport'>>): Promise<Shot[]> {
-    const sub = d.addListener('onVideoFrame', (f) => {
+  type Exporter = DatNative & Required<Pick<DatNative, 'setFrameExport'>>;
+
+  /**
+   * Stream frames (patched wrapper): turns export on and resolves at the first
+   * frame. `streaming` arrives well before frames flow (~1.4 s on HSTN), so the
+   * window must open here, not at `streaming`, or it loses half its length.
+   */
+  async function openExport(d: Exporter): Promise<void> {
+    frameSub = d.addListener('onVideoFrame', (f) => {
       if (!running || !f.filePath) return;
       const uri = f.filePath.startsWith('file://') ? f.filePath : `file://${f.filePath}`;
       shots.push({ uri, at: now(), small: Promise.resolve(uri) }); // already <= 640 px, q0.7
     });
+    const first = nextEvent<{ filePath?: string }>(
+      (fn) => d.addListener('onVideoFrame', fn),
+      failed,
+      FIRST_FRAME_TIMEOUT_MS,
+      'The glasses camera started but sent no frames.',
+      (f) => !!f.filePath,
+    );
+    first.catch(() => {}); // awaited below
+    await d.setFrameExport(true);
+    await first;
+  }
+
+  async function closeExport(d: DatNative) {
+    await d.setFrameExport?.(false).catch(() => {});
+    frameSub?.remove();
+    frameSub = null;
+  }
+
+  /** Collects exported frames until stop() or a stream error. */
+  async function collect(d: Exporter): Promise<Shot[]> {
+    const ended = new Promise<void>((r) => (endWindow = r));
     try {
-      await d.setFrameExport(true);
-      await Promise.race([new Promise<void>((r) => (endWindow = r)), failed]);
+      await Promise.race([ended, failed]);
     } finally {
-      await d.setFrameExport(false).catch(() => {});
-      sub.remove();
+      await closeExport(d);
     }
     return shots;
   }
@@ -218,6 +245,7 @@ export function createGlassesSource(
     async start() {
       if (!dat) throw new Error(NOT_IN_BUILD);
       const d = dat;
+      const exporter = d.setFrameExport ? (d as Exporter) : null;
       streamError = null;
       shots = [];
       failed = new Promise<never>((_, reject) => {
@@ -270,14 +298,17 @@ export function createGlassesSource(
         streaming.catch(() => {}); // awaited below; may reject while addCameraToSession is pending
         await d.addCameraToSession(sessionId, { resolution: 'low', frameRate: 15 });
         await streaming;
+        running = true;
+        if (exporter) await openExport(exporter);
       } catch (e) {
+        running = false;
+        await closeExport(d);
+        deleteFiles(shots.map((s) => s.uri));
         errorSub?.remove();
         await d.removeCameraFromSession(sessionId).catch(() => {});
         await dropSession(d, sessionId);
         throw new Error(streamError ?? (e instanceof Error ? e.message : String(e)));
       }
-      running = true;
-      const exporter = d.setFrameExport ? (d as Parameters<typeof collect>[0]) : null;
       loop = exporter ? collect(exporter) : grab(d);
       loop.catch(() => {}); // surfaced by stop()
     },

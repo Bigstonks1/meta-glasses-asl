@@ -105,7 +105,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
       <ScrollView contentContainerStyle={styles.body}>
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {live ? (
-          <Capturing startedAt={state.startedAt ?? 0} />
+          <Capturing startedAt={state.startedAt} />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
@@ -190,20 +190,25 @@ export function Hero({
 }
 
 /** The violet camera-on state (US5); shared with the Trials screen. */
-export function Capturing({ startedAt }: { startedAt: number }) {
+export function Capturing({ startedAt }: { startedAt?: number }) {
   const reduceMotion = useReduceMotion();
-  const [now, setNow] = useState(startedAt);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(id);
   }, []);
-  const remaining = Math.max(0, MAX_WINDOW_MS - (now - startedAt));
+  // No startedAt yet: the camera is still starting (the glasses take ~1-2 s), so the clock hasn't begun.
+  const remaining = startedAt === undefined ? MAX_WINDOW_MS : Math.max(0, MAX_WINDOW_MS - (now - startedAt));
 
   return (
     <View style={styles.heroBlock} testID="recognizing" accessibilityLiveRegion="assertive">
       <Text style={[styles.lead, styles.onLive]}>The camera is on. Frames go to your laptop and are not saved.</Text>
       <Text style={[styles.hero, styles.onLive]}>Recognizing</Text>
-      <Text style={[styles.lead, styles.onLive]}>{(remaining / 1000).toFixed(1)} s left. Tap Finish now when the sign ends.</Text>
+      <Text style={[styles.lead, styles.onLive]}>
+        {startedAt === undefined
+          ? 'Starting the camera… get ready to sign.'
+          : `${(remaining / 1000).toFixed(1)} s left. Tap Finish now when the sign ends.`}
+      </Text>
       {reduceMotion ? null : (
         <View style={styles.track}>
           <View style={[styles.fill, { width: `${(remaining / MAX_WINDOW_MS) * 100}%` }]} />
