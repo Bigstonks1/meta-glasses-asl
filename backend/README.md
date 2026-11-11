@@ -25,6 +25,7 @@ ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app 
 | `ASL_TELEMETRY_LOG` | JSONL file for `POST /v1/telemetry/latency`. Default: `<repo>/data/telemetry/latency.jsonl` (gitignored). |
 | `ASL_SERVER_TIMINGS_LOG` | JSONL of per-request server stage timings keyed by `request_id` (no frames or landmarks). Default: `server_timings.jsonl` next to the telemetry log. |
 | `ASL_CORS_ORIGINS` | Comma-separated browser origins allowed by CORS (no credentials). Default: Expo web dev, `http://localhost:8091,http://127.0.0.1:8091`. `*` allows any origin; empty disables CORS. Preflights are answered before the API-key check. |
+| `ASL_DEBUG_VIEW` | `1` opens a dev-only OpenCV window showing what the model received for the latest frames request (see below). Off by default. |
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
 keypoint sets are defined in `configs/keypoint_sets.yaml`. Uploaded frames are decoded in memory
@@ -33,6 +34,29 @@ feeding a blank frame before each clip to drop tracking state (`asl_ml.holistic.
 requests are serialized on it. On the dev laptop (CPU, 30 frames of 640x480) this cut
 `landmarks_ms` from ~1045 ms to ~780 ms per request, and the first request no longer pays the
 ~1.3 s model load. The batch extractor still uses a fresh graph per clip (the reference).
+
+### Debug window (dev only)
+
+To see whether a failed recognition comes from landmark detection or from the model:
+
+```bash
+ASL_DEBUG_VIEW=1 ASL_MODEL_DIR=C:/Users/jason/personalprojects/glasssign-artifacts/models/transformer-hpl-v1   uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
+```
+
+After each `POST /v1/recognize/frames`, a window loops that request until the next one arrives:
+
+- **Left:** the uploaded frames, replayed at `frame_timestamps_ms`, with the Holistic landmarks the
+  request computed (hands green/blue, pose white, lips red), plus frame index, time, and which
+  hands were detected.
+- **Right:** the exact tensor the classifier got (resampled to `num_frames`, normalized, missing
+  points = 0) drawn as a skeleton in normalized space, auto-fit over the clip, in sync with the
+  left pane. "model not run" for `no_hands`.
+- **Bottom:** status, top-k with probabilities, τ, `hands_detected_ratio`, model, source, fps,
+  frames received vs model frames, server stage timings.
+
+Keys: `q` closes the window (it reopens on the next request), space pauses, `r` replays. The
+window runs on its own thread; the hand-off adds ~0.01 ms per request. Nothing is written to
+disk: only the latest request is held in memory, replaced by the next one.
 
 ## Latency report (PRD §10.1, O3)
 
