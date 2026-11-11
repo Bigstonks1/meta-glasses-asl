@@ -1,8 +1,8 @@
 diff --git a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift
-index fea9e8e..7ba0844 100644
+index fea9e8e..4329ff6 100644
 --- a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift
 +++ b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift
-@@ -277,11 +277,58 @@ public final class CameraSessionManager {
+@@ -277,11 +277,60 @@ public final class CameraSessionManager {
          frameCallback?(image)
  
          // Emit metadata to JS
@@ -26,7 +26,9 @@ index fea9e8e..7ba0844 100644
 +    /// <= 640 px on its long side, written to the temp dir as JPEG q0.7, and its path added to
 +    /// `onVideoFrame`. The JS side deletes the files after use.
 +    public var frameExportEnabled = false
-+    private let frameExportMaxFps = 15.0
++    // 30, not 15: at a 15 fps cap, frames arriving a few ms early were dropped. The stream rate
++    // (frameRate, 15 today) is the real limit; this only bounds the encode work if it rises.
++    private let frameExportMaxFps = 30.0
 +    private let frameExportMaxSide: CGFloat = 640
 +    private var lastFrameExport: TimeInterval = 0
 +    private var frameExportCount = 0
