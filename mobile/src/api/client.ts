@@ -51,8 +51,8 @@ async function withTimeout<T>(ms: number, fn: (signal: AbortSignal) => Promise<T
     // fetch only rejects on network failure or abort; HTTP errors come back as { error }.
     throw new Error(
       controller.signal.aborted
-        ? 'The server took too long to answer.'
-        : 'Could not reach the server. Check the address in Settings.',
+        ? `The server took more than ${Math.round(ms / 1000)} s to answer. Check that it is still running.`
+        : 'Could not reach the server. Check the address in Settings and that the phone is on the same network.',
     );
   } finally {
     clearTimeout(timer);

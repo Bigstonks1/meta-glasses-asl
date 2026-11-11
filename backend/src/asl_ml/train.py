@@ -65,6 +65,7 @@ def seed_everything(seed: int) -> None:
 def _worker_init(_):
     # Give each DataLoader worker its own augmentation stream (torch seeds workers per epoch).
     info = torch.utils.data.get_worker_info()
+    info.dataset.rng = np.random.default_rng(torch.initial_seed() % 2**32 + 1)
     if info.dataset.augment is not None:
         info.dataset.augment.rng = np.random.default_rng(torch.initial_seed() % 2**32)
 
@@ -121,7 +122,22 @@ def train(
         if not items:
             raise SystemExit(f"no {s} clips with landmarks under {landmarks_dir}")
         aug = Augment.from_config(cfg.get("augment"), seed=seed) if s == "train" else None
-        datasets[s] = LandmarkDataset(items, kps, norm, num_frames, augment=aug)
+        # E3 video-level augmentation: degraded landmark caches of the TRAIN clips only.
+        vid = (cfg.get("augment_video") or {}) if s == "train" else {}
+        alt_dirs = [data_dir / d for d in vid.get("landmarks_dirs") or []]
+        datasets[s] = LandmarkDataset(
+            items,
+            kps,
+            norm,
+            num_frames,
+            augment=aug,
+            alternate_dirs=alt_dirs,
+            p_alternate=float(vid.get("p", 0.0)),
+            seed=seed + 1,
+        )
+        if alt_dirs:
+            n_alt = sum(len(a) for a in datasets[s].alternates)
+            print(f"{s}: {n_alt} degraded versions from {len(alt_dirs)} dirs", flush=True)
 
     g = torch.Generator().manual_seed(seed)
     loader_kw = dict(

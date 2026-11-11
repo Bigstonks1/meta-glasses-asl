@@ -1,65 +1,49 @@
-import { useCallback, useRef, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { AccessibilityInfo, AppState } from 'react-native';
 
-import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
+import type { ApiClient, LatencyReport } from '../../api/client';
 import type { FrameSource } from '../../sources/types';
 import { speak } from '../tts/speak';
+import { type RecognizeState, type Settled, createRecognizer } from './recognizer';
 import { runRecognition } from './runRecognition';
 
-export type Phase = 'idle' | 'capturing' | 'sending' | 'done' | 'error';
+export type { Phase, RecognizeState, Settled } from './recognizer';
 
-export type RecognizeState = {
-  phase: Phase;
-  result?: RecognitionResult;
-  error?: string;
-  /** Client timestamps for `result`, once speech has started (debug line). */
-  latency?: LatencyReport;
-  fps?: number;
-  /** Epoch ms when the current window opened (for the countdown). */
-  startedAt?: number;
+type Options = {
+  network?: LatencyReport['network'];
+  /** Called once per finished attempt (not for cancelled windows). */
+  onSettled?: (settled: Settled) => void;
 };
 
-/** Push-to-recognize: toggle() opens the window, a second toggle() closes it early. */
-export function useRecognize(client: ApiClient, getSource: () => FrameSource, sessionId: string) {
+/**
+ * Push-to-recognize: toggle() opens the window, a second toggle() closes it
+ * early. Taps while a request is in flight are ignored, and the window is
+ * cancelled (nothing sent) if the app leaves the foreground.
+ */
+export function useRecognize(client: ApiClient, getSource: () => FrameSource, sessionId: string, opts: Options = {}) {
   const [state, setState] = useState<RecognizeState>({ phase: 'idle' });
-  const stopRef = useRef<(() => void) | null>(null);
+  const [recognizer] = useState(() => createRecognizer(setState));
+  const { network, onSettled } = opts;
 
   const toggle = useCallback(() => {
-    if (stopRef.current) {
-      stopRef.current();
-      stopRef.current = null;
-      return;
-    }
-    if (state.phase === 'sending' || state.phase === 'capturing') return;
+    recognizer.toggle((stopRequested, hooks) => {
+      AccessibilityInfo.announceForAccessibility('Recognizing. The camera is on.');
+      return runRecognition(
+        { client, source: getSource(), sessionId, network, speak: (text) => speak(text), ...hooks },
+        stopRequested,
+      );
+    }, onSettled);
+  }, [recognizer, client, getSource, sessionId, network, onSettled]);
 
-    const stopRequested = new Promise<void>((resolve) => {
-      stopRef.current = resolve;
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') recognizer.cancel();
     });
-    setState({ phase: 'capturing', startedAt: Date.now() });
-    AccessibilityInfo.announceForAccessibility('Recognizing. The camera is on.');
-
-    runRecognition(
-      {
-        client,
-        source: getSource(),
-        sessionId,
-        speak: (text) => speak(text),
-        onSending: () => {
-          stopRef.current = null;
-          setState({ phase: 'sending' });
-        },
-        onResult: (result) => setState({ phase: 'done', result }),
-      },
-      stopRequested,
-    )
-      .then(({ result, latency, fps }) =>
-        setState((s) => (s.result?.request_id === result.request_id ? { ...s, latency, fps } : s)),
-      )
-      .catch((e: unknown) => {
-        stopRef.current = null;
-        setState({ phase: 'error', error: e instanceof Error ? e.message : String(e) });
-      });
-  }, [client, getSource, sessionId, state.phase]);
+    return () => {
+      sub.remove();
+      recognizer.cancel();
+    };
+  }, [recognizer]);
 
   return { state, toggle };
 }

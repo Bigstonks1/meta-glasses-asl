@@ -1,6 +1,6 @@
 import type { CameraView } from 'expo-camera';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
@@ -12,7 +12,7 @@ import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
 import type { Settings } from '../settings/settings';
 import { CameraPreview } from './CameraPreview';
 import { describeLatency } from './describeLatency';
-import { STATUS_LABEL, describeResult, percent } from './describeResult';
+import { STATUS_LABEL, describeResult, percent, resultHint, signerText } from './describeResult';
 import { MAX_WINDOW_MS } from './runRecognition';
 import { useRecognize } from './useRecognize';
 
@@ -21,6 +21,7 @@ type Props = {
   settings: Settings;
   sessionId: string;
   onOpenSettings: () => void;
+  onOpenTrials: () => void;
 };
 
 const HEALTH_DOT: Record<HealthState, string> = {
@@ -31,15 +32,34 @@ const HEALTH_DOT: Record<HealthState, string> = {
   offline: color.danger,
 };
 
-export function RecognizeScreen({ client, settings, sessionId, onOpenSettings }: Props) {
+export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, onOpenTrials }: Props) {
   const health = useHealth(client);
   const cameraRef = useRef<CameraView>(null);
   const getSource = useCallback(
     () => createSource(settings.source, () => cameraRef.current, settings.mockSet),
     [settings.source, settings.mockSet],
   );
-  const { state, toggle } = useRecognize(client, getSource, sessionId);
+  const { state, toggle } = useRecognize(client, getSource, sessionId, {
+    network: settings.network,
+    // A failed request may mean the server went away mid-session: re-check so the header says so.
+    onSettled: (settled) => {
+      if (!settled.ok) health.refresh();
+    },
+  });
+  const [signerOpen, setSignerOpen] = useState(false);
   const live = state.phase === 'capturing';
+  const working = state.phase === 'sending' || !!state.speaking;
+  const busy = live || working;
+  const retry = state.phase === 'error' || (state.phase === 'done' && state.result?.status !== 'recognized');
+  const listenLabel = live
+    ? 'Finish now'
+    : state.phase === 'sending'
+      ? 'Working'
+      : state.speaking
+        ? 'Speaking'
+        : retry
+          ? 'Try again'
+          : 'Listen';
   const insets = useSafeAreaInsets();
 
   return (
@@ -59,15 +79,26 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings }:
             <View style={[styles.dot, { backgroundColor: HEALTH_DOT[health.state] }]} />
             <Text style={[styles.headerText, live && styles.onLive]}>{HEALTH_TEXT[health.state]}</Text>
           </Pressable>
-          <Pressable
-            testID="settings-button"
-            accessibilityRole="button"
-            onPress={onOpenSettings}
-            disabled={live || state.phase === 'sending'}
-            style={styles.headerButton}
-          >
-            <Text style={[styles.headerText, styles.link, live && styles.onLive]}>Settings</Text>
-          </Pressable>
+          <View style={styles.headerLinks}>
+            <Pressable
+              testID="trials-button"
+              accessibilityRole="button"
+              onPress={onOpenTrials}
+              disabled={busy}
+              style={styles.headerButton}
+            >
+              <Text style={[styles.headerText, styles.link, live && styles.onLive]}>Trials</Text>
+            </Pressable>
+            <Pressable
+              testID="settings-button"
+              accessibilityRole="button"
+              onPress={onOpenSettings}
+              disabled={busy}
+              style={styles.headerButton}
+            >
+              <Text style={[styles.headerText, styles.link, live && styles.onLive]}>Settings</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
 
@@ -78,11 +109,27 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings }:
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
-          <Hero lead="Couldn't get a result" hero={state.error ?? 'Something went wrong.'} small testID="error-text" />
+          <Hero
+            lead="Couldn't get a result. Nothing was spoken."
+            hero={state.error ?? 'Something went wrong.'}
+            foot="Tap Try again to listen for the sign again."
+            small
+            testID="error-text"
+          />
         ) : state.phase === 'done' && state.result ? (
-          <Result key={state.result.request_id} result={state.result} latency={state.latency} fps={state.fps} />
+          <Result
+            key={state.result.request_id}
+            result={state.result}
+            latency={state.latency}
+            fps={state.fps}
+            onShowSigner={() => setSignerOpen(true)}
+          />
         ) : (
-          <Hero lead="Tap Listen, then ask the signer for one sign." hero="Ready" />
+          <Hero
+            lead={state.notice ?? 'Tap Listen, then ask the signer for one sign.'}
+            leadTestID={state.notice ? 'notice-text' : undefined}
+            hero="Ready"
+          />
         )}
       </ScrollView>
 
@@ -90,41 +137,60 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings }:
         <Pressable
           testID="listen-button"
           accessibilityRole="button"
-          accessibilityLabel={live ? 'Finish now' : 'Listen'}
-          accessibilityState={{ disabled: state.phase === 'sending', busy: state.phase === 'sending' }}
-          disabled={state.phase === 'sending'}
+          accessibilityLabel={listenLabel}
+          accessibilityState={{ disabled: working, busy: working }}
+          disabled={working}
           onPress={toggle}
           style={({ pressed }) => [
             styles.listen,
             live && styles.listenLive,
-            state.phase === 'sending' && styles.listenBusy,
+            working && styles.listenBusy,
             pressed && styles.pressed,
           ]}
         >
           <Text style={[styles.listenText, live && styles.listenTextLive]}>
-            {live ? 'Finish now' : state.phase === 'sending' ? 'Working' : 'Listen'}
+            {listenLabel}
           </Text>
         </Pressable>
         <Text style={[styles.note, live && styles.onLive]} testID="source-label">
           Input: {SOURCE_LABELS[settings.source]}. Recognizes about 250 single signs. Not a substitute for an interpreter.
         </Text>
       </View>
+      {signerOpen && state.result ? <SignerView result={state.result} onClose={() => setSignerOpen(false)} /> : null}
     </View>
   );
 }
 
-function Hero({ lead, hero, small, testID }: { lead: string; hero: string; small?: boolean; testID?: string }) {
+export function Hero({
+  lead,
+  hero,
+  foot,
+  small,
+  testID,
+  leadTestID,
+}: {
+  lead: string;
+  hero: string;
+  foot?: string;
+  small?: boolean;
+  testID?: string;
+  leadTestID?: string;
+}) {
   return (
     <View style={styles.heroBlock}>
-      <Text style={styles.lead}>{lead}</Text>
+      <Text testID={leadTestID} style={styles.lead}>
+        {lead}
+      </Text>
       <Text testID={testID} style={[styles.hero, small && styles.heroSmall]}>
         {hero}
       </Text>
+      {foot ? <Text style={styles.lead}>{foot}</Text> : null}
     </View>
   );
 }
 
-function Capturing({ startedAt }: { startedAt: number }) {
+/** The violet camera-on state (US5); shared with the Trials screen. */
+export function Capturing({ startedAt }: { startedAt: number }) {
   const reduceMotion = useReduceMotion();
   const [now, setNow] = useState(startedAt);
   useEffect(() => {
@@ -147,7 +213,17 @@ function Capturing({ startedAt }: { startedAt: number }) {
   );
 }
 
-function Result({ result, latency, fps }: { result: RecognitionResult; latency?: LatencyReport; fps?: number }) {
+function Result({
+  result,
+  latency,
+  fps,
+  onShowSigner,
+}: {
+  result: RecognitionResult;
+  latency?: LatencyReport;
+  fps?: number;
+  onShowSigner: () => void;
+}) {
   const reduceMotion = useReduceMotion();
   const [opacity] = useState(() => new Animated.Value(0));
   useEffect(() => {
@@ -158,6 +234,7 @@ function Result({ result, latency, fps }: { result: RecognitionResult; latency?:
     }).start();
   }, [opacity, reduceMotion]);
   const unsure = result.status !== 'recognized';
+  const hint = resultHint(result);
 
   return (
     <View style={styles.heroBlock}>
@@ -169,33 +246,65 @@ function Result({ result, latency, fps }: { result: RecognitionResult; latency?:
           {describeResult(result)}
         </Text>
       </View>
-      <Animated.Text
-        testID="speak-text"
-        accessibilityLabel={`Spoken aloud: ${result.speak_text}`}
-        style={[styles.hero, unsure && styles.heroSmall, { opacity }]}
+
+      {unsure ? (
+        // The caution field: nothing inside it reads as an answer.
+        <View style={styles.unsureField} testID="unsure-field">
+          <Text style={styles.unsureLabel}>Spoken aloud</Text>
+          <Animated.Text
+            testID="speak-text"
+            accessibilityLabel={`Spoken aloud: ${result.speak_text}`}
+            style={[styles.unsureSpoken, { opacity }]}
+          >
+            {result.speak_text}
+          </Animated.Text>
+          {hint ? (
+            <Text testID="result-hint" style={styles.unsureHint}>
+              {hint}
+            </Text>
+          ) : null}
+        </View>
+      ) : (
+        <Animated.Text
+          testID="speak-text"
+          accessibilityLabel={`Spoken aloud: ${result.speak_text}`}
+          style={[styles.hero, { opacity }]}
+        >
+          {result.speak_text}
+        </Animated.Text>
+      )}
+
+      <Pressable
+        testID="show-signer"
+        accessibilityRole="button"
+        accessibilityHint="Shows the last result in large text for the signer"
+        onPress={onShowSigner}
+        style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
       >
-        {result.speak_text}
-      </Animated.Text>
+        <Text style={styles.secondaryText}>Show to signer</Text>
+      </Pressable>
 
       {result.predictions.length > 0 ? (
-        <View style={styles.list}>
-          <Text style={styles.listTitle}>Top guesses</Text>
+        <View style={[styles.list, unsure && styles.listUnsure]} testID="predictions">
+          <Text style={styles.listTitle}>{unsure ? 'Unconfirmed guesses. Not spoken.' : 'Top guesses'}</Text>
           {result.predictions.slice(0, 3).map((p, i) => (
             <View
               key={`${p.gloss_id}-${i}`}
               testID={`prediction-${i}`}
               style={styles.row}
               accessible
-              accessibilityLabel={`${p.english}, ${percent(p.score)}`}
+              accessibilityLabel={`${unsure ? 'Unconfirmed guess: ' : ''}${p.english}, ${percent(p.score)}`}
             >
               <View style={styles.rowText}>
-                <Text style={styles.rowEnglish}>{p.english}</Text>
+                <Text style={[styles.rowEnglish, unsure && styles.rowEnglishUnsure]}>{p.english}</Text>
                 <Text style={styles.rowGloss}>{p.gloss}</Text>
               </View>
               <View style={styles.rowScore}>
-                <Text style={styles.rowPct}>{percent(p.score)}</Text>
+                <Text style={[styles.rowPct, unsure && styles.rowPctUnsure]}>{percent(p.score)}</Text>
                 <View style={styles.bar}>
-                  <View style={[styles.barFill, { width: `${Math.round(p.score * 100)}%` }]} />
+                  <View
+                    style={[styles.barFill, unsure && styles.barFillUnsure, { width: `${Math.round(p.score * 100)}%` }]}
+                  />
                 </View>
               </View>
             </View>
@@ -209,6 +318,32 @@ function Result({ result, latency, fps }: { result: RecognitionResult; latency?:
         </Text>
       ) : null}
     </View>
+  );
+}
+
+/** Full-screen, large-type view of the last result for the signer to read (US6). */
+function SignerView({ result, onClose }: { result: RecognitionResult; onClose: () => void }) {
+  const text = signerText(result);
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible animationType="none" onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
+      <Pressable
+        testID="signer-view"
+        accessibilityRole="button"
+        accessibilityLabel={`${text.lead} ${text.main}. ${text.foot} Tap to close.`}
+        onPress={onClose}
+        style={[styles.signer, { paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.l }]}
+      >
+        <View style={styles.signerBody}>
+          <Text style={styles.signerLead}>{text.lead}</Text>
+          <Text testID="signer-main" style={[styles.signerMain, result.status !== 'recognized' && styles.signerMainUnsure]}>
+            {text.main}
+          </Text>
+          <Text style={styles.signerLead}>{text.foot}</Text>
+        </View>
+        <Text style={styles.signerClose}>Tap anywhere to close</Text>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -232,6 +367,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.s,
   },
   headerRight: { alignItems: 'flex-end' },
+  headerLinks: { flexDirection: 'row', gap: space.l },
   headerButton: {
     minHeight: touch.min,
     flexDirection: 'row',
@@ -278,11 +414,35 @@ const styles = StyleSheet.create({
     borderBottomColor: color.rule,
     gap: space.m,
   },
+  listUnsure: { borderTopColor: color.rule },
+  unsureField: { backgroundColor: color.caution, padding: space.l, gap: space.s },
+  unsureLabel: { fontFamily: font.text, fontSize: size.small, fontWeight: '700', color: color.ink },
+  unsureSpoken: {
+    fontFamily: font.display,
+    fontSize: size.title,
+    lineHeight: size.title * 1.2,
+    letterSpacing: -0.3,
+    color: color.ink,
+  },
+  unsureHint: { fontFamily: font.text, fontSize: size.lead, lineHeight: 28, fontWeight: '600', color: color.ink },
+  secondary: {
+    minHeight: touch.min,
+    alignSelf: 'flex-start',
+    paddingHorizontal: space.l,
+    borderRadius: touch.min / 2,
+    borderWidth: 2,
+    borderColor: color.ink,
+    justifyContent: 'center',
+  },
+  secondaryText: { fontFamily: font.text, fontSize: size.body, fontWeight: '700', color: color.ink },
   rowText: { flex: 1 },
   rowEnglish: { fontFamily: font.display, fontSize: size.lead + 4, color: color.ink },
   rowGloss: { fontFamily: font.text, fontSize: size.small, color: color.muted, marginTop: 2 },
   rowScore: { width: 96, alignItems: 'flex-end', gap: space.xs },
   rowPct: { fontFamily: font.text, fontSize: size.body, fontWeight: '600', color: color.ink, fontVariant: ['tabular-nums'] },
+  rowEnglishUnsure: { fontSize: size.body, color: color.muted },
+  rowPctUnsure: { fontWeight: '400', color: color.muted },
+  barFillUnsure: { backgroundColor: color.muted },
   bar: { width: 96, height: 4, backgroundColor: color.rule },
   barFill: { height: 4, backgroundColor: color.ink },
   debug: {
@@ -293,6 +453,18 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     marginTop: space.m,
   },
+  signer: { flex: 1, backgroundColor: color.ink, paddingHorizontal: space.l, justifyContent: 'space-between' },
+  signerBody: { flex: 1, justifyContent: 'center', gap: space.l, maxWidth: 900, width: '100%', alignSelf: 'center' },
+  signerLead: { fontFamily: font.text, fontSize: size.title - 6, lineHeight: 38, color: color.paper },
+  signerMain: {
+    fontFamily: font.display,
+    fontSize: 88,
+    lineHeight: 96,
+    letterSpacing: -1.5,
+    color: color.paper,
+  },
+  signerMainUnsure: { fontSize: size.hero, lineHeight: size.hero * 1.1 },
+  signerClose: { fontFamily: font.text, fontSize: size.body, color: color.paper, textAlign: 'center' },
   footer: { paddingHorizontal: space.l, paddingBottom: space.l, gap: space.m },
   listen: {
     minHeight: touch.primary,

@@ -38,9 +38,7 @@ export default defineConfig({
     baseURL: `http://localhost:${WEB_PORT}`,
     trace: 'retain-on-failure',
     ...devices['Pixel 7'],
-    // The server sends no CORS headers: the native app doesn't need them, but the
-    // web build (localhost:8091 -> :8001) does. Test-only workaround.
-    launchOptions: { args: ['--disable-web-security'] },
+    // No web-security workaround: the server's default CORS origins include localhost:8091.
   },
   webServer: [
     server(8001, 'e2e/fixtures/models/always-confident'),

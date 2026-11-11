@@ -39,10 +39,16 @@ class Classifier(Protocol):
 
 
 class HolisticLandmarkExtractor:
-    """MediaPipe Holistic, a fresh graph per request (no tracking state leaks between clips)."""
+    """MediaPipe Holistic: one warm graph for the server's lifetime, reset between clips
+    (asl_ml.holistic.WarmHolistic). Requests are serialized on it."""
+
+    def __init__(self):
+        self.holistic = holistic.WarmHolistic()
 
     def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks:
-        return holistic.extract((np.asarray(img.convert("RGB")) for img in images), timestamps_ms)
+        return self.holistic.extract(
+            (np.asarray(img.convert("RGB")) for img in images), timestamps_ms
+        )
 
 
 class StubLandmarkExtractor:

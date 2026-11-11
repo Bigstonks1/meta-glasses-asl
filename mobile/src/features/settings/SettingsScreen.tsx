@@ -39,7 +39,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   const save = () => {
     const problem = validateServerUrl(serverUrl);
     setError(problem);
-    if (!problem) onSave({ serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet });
+    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet });
   };
 
   const runCheck = () => {

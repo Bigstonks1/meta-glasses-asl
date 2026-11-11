@@ -151,7 +151,15 @@ def test_signer_overlap_is_rejected():
         check_signer_disjoint({**ok, "test": [Clip("P1", "c.mp4", "A")]})
 
 
-@pytest.mark.parametrize("name", ["train_stgcn", "train_transformer", "train_transformer_aug"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "train_stgcn",
+        "train_transformer",
+        "train_transformer_aug",
+        "train_transformer_vidaug",
+    ],
+)
 def test_shipped_train_configs_build(name):
     import yaml
 
@@ -164,3 +172,27 @@ def test_shipped_train_configs_build(name):
     assert 2e6 <= count_params(model) <= 6e6
     assert cfg["normalization"] in ("none", "shoulder")
     Augment.from_config(cfg.get("augment"))  # all keys valid
+
+
+def test_dataset_video_level_alternates(tmp_path):
+    from asl_ml.data import Item, LandmarkDataset
+    from asl_ml.landmarks import save_npz
+
+    rng = np.random.default_rng(0)
+    clean, deg = tmp_path / "clean", tmp_path / "deg"
+    for name in ("a", "b"):
+        lm = synth_clip(0, rng, t=10)
+        save_npz(clean / f"{name}.npz", lm, 30.0)
+        if name == "a":  # "b" has no degraded version
+            lm.xyz[:, :, 0] += 0.25
+            save_npz(deg / f"{name}.npz", lm, 30.0)
+    items = [Item(clean / "a.npz", 0, "P1"), Item(clean / "b.npz", 0, "P1")]
+    kps = load_keypoint_set("hands_pose_lips")
+    plain = LandmarkDataset(items, kps, "none", 10)
+    always = LandmarkDataset(items, kps, "none", 10, alternate_dirs=[deg], p_alternate=1.0)
+    assert [len(a) for a in always.alternates] == [1, 0]
+    shift = always[0][0][..., 0] - plain[0][0][..., 0]
+    assert np.allclose(shift[shift != 0], 0.25, atol=1e-3)  # float16 storage
+    assert np.array_equal(always[1][0], plain[1][0])  # no alternate -> clean
+    never = LandmarkDataset(items, kps, "none", 10, alternate_dirs=[deg], p_alternate=0.0)
+    assert np.array_equal(never[0][0], plain[0][0])
