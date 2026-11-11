@@ -31,6 +31,7 @@
     "jest": "^30.5.2",
     "jest-expo": "~58.0.0",
     "js-yaml": "^4.3.2",
+    "patch-package": "8.0.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -45,7 +46,8 @@
     "real:api": "node scripts/real-api.mjs 8001",
     "gen:api": "npx --yes openapi-typescript@7.13.0 ../contracts/openapi.yaml -o src/api/schema.d.ts",
     "mock:api": "node scripts/mock-api.mjs 4010",
-    "make:mock-frames": "python scripts/make_mock_frames.py"
+    "make:mock-frames": "python scripts/make_mock_frames.py",
+    "postinstall": "patch-package"
   },
   "private": true,
   "jest": {

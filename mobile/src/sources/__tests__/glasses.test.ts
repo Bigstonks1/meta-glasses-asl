@@ -22,7 +22,10 @@ function fakeDat(opts: { registered?: boolean; photoMs?: number; failOn?: 'attac
       { identifier: 'd1', name: 'Oakley Meta HSTN', linkState: 'connected', deviceType: 'oakleyMetaHSTN' },
     ]),
     createSession: jest.fn(async () => 's1'),
-    startSession: jest.fn(async () => {}),
+    startSession: jest.fn(async (id: string) => {
+      setTimeout(() => emit('onDeviceSessionStateChange', { sessionId: id, state: 'started' }), 0);
+    }),
+    stopSession: jest.fn(async () => {}),
     addCameraToSession: jest.fn(async () => {
       calls.push('attach');
       if (opts.failOn === 'attach') {
@@ -79,6 +82,47 @@ describe('glasses source', () => {
     const source = createGlassesSource(dat, now, resize);
     await expect(source.start()).rejects.toThrow('The glasses are folded');
     expect([...listeners.values()].every((s) => s.size === 0)).toBe(true);
+  });
+
+  it('drops a session after a stream error so the next window opens a fresh one', async () => {
+    const failing = fakeDat({ failOn: 'attach' });
+    await expect(createGlassesSource(failing.dat, failing.now, resize).start()).rejects.toThrow();
+    expect(failing.dat.stopSession).toHaveBeenCalledWith('s1');
+
+    const ok = fakeDat();
+    await createGlassesSource(ok.dat, ok.now, resize).start();
+    expect(ok.dat.createSession).toHaveBeenCalledWith('d1');
+  });
+
+  it('uses stream frames when the patched build can export them, and turns export off after', async () => {
+    const { dat, calls, listeners } = fakeDat();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let i = 0;
+    let t = 5_000;
+    const streamDat = Object.assign(dat, {
+      setFrameExport: jest.fn(async (on: boolean) => {
+        clearInterval(timer);
+        if (on) {
+          timer = setInterval(() => {
+            t += 66;
+            const fns = listeners.get('onVideoFrame') ?? new Set();
+            fns.forEach((fn) => fn({ timestamp: t, width: 360, height: 640, filePath: `/tmp/f${i++}.jpg` }));
+          }, 1);
+        }
+      }),
+    });
+    const source = createGlassesSource(streamDat, () => t, resize);
+    await source.start();
+    while (i < 10) await flush();
+    const capture = await source.stop();
+
+    expect(streamDat.setFrameExport.mock.calls).toEqual([[true], [false]]);
+    expect(dat.capturePhoto).not.toHaveBeenCalled();
+    expect(calls).toEqual(['attach', 'detach']);
+    expect(capture.frames.length).toBeGreaterThanOrEqual(10);
+    expect(capture.frames[0]).toEqual({ uri: 'file:///tmp/f0.jpg', t_ms: 0 }); // not re-encoded
+    expect(capture.frames[1].t_ms).toBe(66);
+    expect(listeners.get('onVideoFrame')?.size ?? 0).toBe(0);
   });
 
   it('reports status and starts registration through the Meta AI app', async () => {
