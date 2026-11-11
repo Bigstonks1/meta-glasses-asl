@@ -11,6 +11,7 @@ import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
 import type { Settings } from '../settings/settings';
 import { CameraPreview } from './CameraPreview';
+import { GlassesPreview } from './GlassesPreview';
 import { describeLatency } from './describeLatency';
 import { STATUS_LABEL, describeResult, percent, resultHint, signerText } from './describeResult';
 import { MAX_WINDOW_MS } from './runRecognition';
@@ -104,6 +105,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
 
       <ScrollView contentContainerStyle={styles.body}>
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
+        {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
         {live ? (
           <Capturing startedAt={state.startedAt} />
         ) : state.phase === 'sending' ? (
