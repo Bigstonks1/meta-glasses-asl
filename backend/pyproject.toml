@@ -25,6 +25,10 @@ dev = [
     "openapi-core",
     "ruff",
 ]
+# External pre-trained baselines (asl_ml.baselines): evaluation only, never needed by the server.
+baselines = [
+    "ai-edge-litert>=2.3",
+]
 
 # CUDA 12.6 wheels on Windows/Linux (RTX 4060 locally, L40S on HPC); CPU fallback works with them too.
 [tool.uv.sources]
@@ -45,6 +49,7 @@ packages = ["src/asl_server", "src/asl_ml"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["src/asl_ml/external/pytorch_i3d.py", "src/asl_ml/external/openhands_decoupled_gcn.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

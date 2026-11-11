@@ -1,0 +1,96 @@
+# External pre-trained baselines for asl_ml.baselines (PRD decision log, 2026-11-08).
+# Evaluation only: these models never train, initialize, or tune ours. Weights are downloaded to
+# $ASL_ARTIFACTS_ROOT/external/<name>/ (gitignored, never committed) and checked against sha256.
+# A file with `member` is extracted from the zip at `url`.
+# `labels`: where the model's class order comes from. `match_by`: vocab_250.json fields its labels
+# are matched on (see asl_ml.baselines.map_labels); the reviewed result is
+# configs/baselines/<name>.csv, which takes precedence once it exists.
+
+kaggle-islr-1st:
+  title: Kaggle ISLR 1st place (hoyso48), TFLite
+  kind: landmarks
+  trained_on: Google Isolated Sign Language Recognition (Kaggle asl-signs, 250 signs, consented)
+  license: MIT
+  source: https://huggingface.co/sign/kaggle-asl-signs-1st-place
+  files:
+    model.tflite:
+      url: https://huggingface.co/sign/kaggle-asl-signs-1st-place/resolve/d831c2f58cefbc5110dfbb91cc8e6eb516b4ccfc/model.tflite
+      sha256: f55a2bb1ebe6d1e912a98e31c6ef3f995c9ae261f408fe115f2008099d3f0bb7
+    sign_to_prediction_index_map.json:
+      url: https://huggingface.co/sign/kaggle-asl-signs-1st-place/resolve/d831c2f58cefbc5110dfbb91cc8e6eb516b4ccfc/sign_to_prediction_index_map.json
+      sha256: 1fe747c2f44c68dbb396947e35193c96d363f3dede0be8defa5e08546400bf5d
+  labels: kaggle_map
+  match_by: [kaggle_sign]
+
+asl-citizen-stgcn:
+  title: ASL Citizen ST-GCN (released baseline)
+  kind: landmarks
+  trained_on: ASL Citizen train split (2,731 glosses, consented)
+  license: MIT
+  source: https://github.com/microsoft/ASL-citizen-code/releases/tag/checkpoints_v1
+  files:
+    ASL_citizen_stgcn_weights.pt:
+      url: https://github.com/microsoft/ASL-citizen-code/releases/download/checkpoints_v1/ASL_citizen_stgcn_weights.zip
+      member: ASL_citizen_stgcn_weights.pt
+      sha256: b08d84afb5a0fdf4c723fd7be2db897b2490a921ccf538cff1b345f905934d68
+  labels: asl_citizen_train
+  match_by: [asl_citizen_gloss]
+
+asl-citizen-i3d:
+  title: ASL Citizen I3D (released baseline)
+  kind: video
+  trained_on: ASL Citizen train split (2,731 glosses, consented)
+  license: MIT (I3D code from piergiaj/pytorch-i3d, Apache-2.0)
+  source: https://github.com/microsoft/ASL-citizen-code/releases/tag/checkpoints_v1
+  files:
+    ASL_citizen_I3D_weights.pt:
+      url: https://github.com/microsoft/ASL-citizen-code/releases/download/checkpoints_v1/ASL_citizen_I3D_weights.zip
+      member: ASL_citizen_I3D_weights.pt
+      sha256: 3538319620331d5ba731e0f9ac79161deeb37a895b7680d215864fc00a14477d
+  labels: asl_citizen_train
+  match_by: [asl_citizen_gloss]
+
+openhands-wlasl-stgcn:
+  title: OpenHands ST-GCN, WLASL-trained
+  wlasl_trained: true
+  kind: landmarks
+  trained_on: WLASL2000 (WLASL-trained; evaluation-only exception, AGENTS.md)
+  license: Apache-2.0
+  source: https://github.com/AI4Bharat/OpenHands/releases/tag/checkpoints_v1
+  files:
+    model.ckpt:
+      url: https://github.com/AI4Bharat/OpenHands/releases/download/checkpoints_v1/wlasl_stgcn.zip
+      member: wlasl/st_gcn/epoch=212-step=95210.ckpt
+      sha256: 7a86185715e1a63a16dd87fbf6433e86bf1be4627193c181b148398a8603bc7a
+  labels: wlasl2000
+  match_by: [english, kaggle_sign, gloss]
+
+openhands-wlasl-slgcn:
+  title: OpenHands SL-GCN, WLASL-trained
+  wlasl_trained: true
+  kind: landmarks
+  trained_on: WLASL2000 (WLASL-trained; evaluation-only exception, AGENTS.md)
+  license: Apache-2.0
+  source: https://github.com/AI4Bharat/OpenHands/releases/tag/checkpoints_v1
+  files:
+    model.ckpt:
+      url: https://github.com/AI4Bharat/OpenHands/releases/download/checkpoints_v1/wlasl_slgcn.zip
+      member: wlasl/sl_gcn/epoch=169-step=75819.ckpt
+      sha256: e765c49adae1adc817a8f00331bf7561775e033e58d2cc28cabcd9ee1402bc7c
+  labels: wlasl2000
+  match_by: [english, kaggle_sign, gloss]
+
+wlasl-i3d:
+  title: WLASL I3D (dxli94/WLASL, asl2000), WLASL-trained
+  wlasl_trained: true
+  kind: video
+  trained_on: WLASL2000 (WLASL-trained; evaluation-only exception, AGENTS.md)
+  license: C-UDA-1.0 (WLASL repository; I3D code from piergiaj/pytorch-i3d, Apache-2.0)
+  source: https://github.com/dxli94/WLASL (README "WLASL pre-trained weights", Google Drive)
+  files:
+    nslt_2000.pt:
+      url: https://drive.usercontent.google.com/download?id=1jALimVOB69ifYkeT0Pe297S1z4U3jC48&export=download&confirm=t
+      member: archived/asl2000/FINAL_nslt_2000_iters=5104_top1=32.48_top5=57.31_top10=66.31.pt
+      sha256: 243a19e6deef3becffbfc5b7dd8adb32916c8bee482565ca243c082584732620
+  labels: wlasl_i3d
+  match_by: [english, kaggle_sign, gloss]

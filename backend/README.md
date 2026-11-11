@@ -129,6 +129,43 @@ Dry run without real data: `uv run python -m asl_ml.synthetic --out /tmp/synth` 
 layout with synthetic landmarks plus a tiny `train.yaml`; then
 `uv run python -m asl_ml.train --config /tmp/synth/train.yaml --data-root /tmp/synth`.
 
+### External baselines (comparison only)
+
+`asl_ml.baselines` runs released pre-trained models locally on the same ASL Citizen test clips,
+each restricted to the signs it shares with `vocab_250.json`, and runs our model
+(`--ours`, default `transformer-hpl-v1`) on the same clips restricted to the same signs. They are
+never used to train, initialize or tune our models. `configs/external_baselines.yaml` lists each
+model's source, license and sha256; weights are downloaded on first use to
+`$ASL_ARTIFACTS_ROOT/external/<name>/`. The label matches are in `configs/baselines/<name>.csv`
+(generated on the first run; edit `external_label` to fix one, the file wins over the matcher).
+The extra dependency (`ai-edge-litert`, for the TFLite model) is in the `baselines` group.
+
+| Model | Input | Trained on | Shared signs | Conditions |
+|---|---|---|---:|---|
+| `kaggle-islr-1st` | 543 Holistic points (TFLite) | Kaggle ISLR (consented) | 220 | clean + 12 E2 |
+| `asl-citizen-stgcn` | 27 pose/hand points | ASL Citizen train | 250 | clean + 12 E2 |
+| `asl-citizen-i3d` | RGB video | ASL Citizen train | 250 | clean, glasses_like |
+| `openhands-wlasl-stgcn` | 27 pose/hand points | **WLASL2000 (WLASL-trained)** | 222 | clean + 12 E2 |
+| `openhands-wlasl-slgcn` | 27 pose/hand points | **WLASL2000 (WLASL-trained)** | 222 | clean + 12 E2 |
+| `wlasl-i3d` | RGB video | **WLASL2000 (WLASL-trained)** | 222 | clean, glasses_like |
+
+Video models decode the original clip and apply `glasses_like` in memory with the same
+per-clip seed as `asl_ml.degrade` (nothing is written). Everything runs locally.
+
+```bash
+# Smoke test (one model, 50 clips, CPU)
+uv run --group baselines python -m asl_ml.baselines --model kaggle-islr-1st --condition clean \
+    --limit 50 --device cpu
+# Everything, one model after another (see the script header for MODELS=...)
+bash scripts/run_baselines.sh 2>&1 | tee "$ASL_ARTIFACTS_ROOT/baselines.log"
+```
+
+Rough laptop runtimes (idle machine, GPU): each landmark model ~0.5-1 h for 13 conditions
+(~2,700-3,200 clips each; the TFLite model runs on CPU); each video model ~0.5 h clean plus
+~2-2.5 h `glasses_like` (the in-memory degradation dominates). About 7-9 h in all.
+`wlasl-i3d` is near chance on ASL Citizen clips in the smoke test (see the results write-up
+before drawing conclusions from it).
+
 ## HPC (SLURM, Linux, L40S): template, not yet verified on the cluster
 
 Training and eval only need the landmark cache and the split CSVs (no videos, no MediaPipe).

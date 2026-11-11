@@ -63,14 +63,20 @@ def normalize(xy: np.ndarray, method: str) -> np.ndarray:
     if method != "shoulder":
         raise ValueError(f"unknown normalization {method!r} (known: {NORMALIZATIONS})")
     pose = PARTS["pose"][0]
-    ls, rs = xy[:, pose + 11], xy[:, pose + 12]
+    center, width = shoulder_frame(xy[:, pose + 11], xy[:, pose + 12])
+    return (xy - center) / width
+
+
+def shoulder_frame(left: np.ndarray, right: np.ndarray) -> tuple[np.ndarray, float]:
+    """Clip-mean (center, width) from the (T, 2) shoulders, ignoring NaN frames; no usable pose
+    in the clip -> (0.5, 1.0), i.e. just center the image coordinates."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # "Mean of empty slice" on no-pose clips
-        center = np.nanmean((ls + rs) / 2, axis=0)
-        width = np.nanmean(np.linalg.norm(ls - rs, axis=-1))
+        center = np.nanmean((left + right) / 2, axis=0)
+        width = np.nanmean(np.linalg.norm(left - right, axis=-1))
     if not np.all(np.isfinite(center)) or not np.isfinite(width) or width < 1e-6:
-        return xy - 0.5  # no usable pose in the clip: just center the image coordinates
-    return (xy - center) / width
+        return np.full(2, 0.5, np.float32), 1.0
+    return center, width
 
 
 def resample(x: np.ndarray, num_frames: int) -> np.ndarray:
@@ -90,6 +96,17 @@ def preprocess(
     if augment is not None:
         x = augment(x, kps)
     return finalize(x, num_frames)
+
+
+def model_input(lm: Landmarks, cfg: dict) -> np.ndarray:
+    """One clip's input for a model artifact: from config.json's fields, or, for the comparison
+    retrains of external architectures, that baseline's own preprocessing (config `input`)."""
+    if cfg.get("input"):
+        from asl_ml.baselines import INPUTS
+
+        return INPUTS[cfg["input"]](lm)
+    kps = load_keypoint_set(cfg["keypoint_set"])
+    return preprocess(lm, kps, cfg["normalization"], cfg["num_frames"])
 
 
 def select(lm: Landmarks, kps: KeypointSet, normalization: str) -> np.ndarray:

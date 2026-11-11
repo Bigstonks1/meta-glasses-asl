@@ -1,0 +1,52 @@
+# Comparison retrains (asl_ml.retrain): every external baseline architecture, trained on the data,
+# video augmentation, and split protocol of transformer-hpl-vidaug-v1, from scratch and fine-tuned.
+# `data`, `seed`, `augment`, `augment_video`, and the landmark models' `train` block are read from
+# base_config, so they stay identical to that model's. The models are comparison-only: never served
+# (config.json comparison_only: true; asl_server refuses them) and `wlasl` in a run id marks a
+# WLASL-initialized model (AGENTS.md).
+base_config: train_transformer_vidaug.yaml
+# Fine-tuning: the whole network trains, the backbone at this fraction of the head's lr.
+ft_backbone_lr_mult: 0.1
+# Overrides of the base config's train block, where a model cannot run it on an 8 GB GPU.
+# SL-GCN needs > 8 GB at batch 64 (11.4 GB measured at T=150); 32 is its published batch size,
+# and 100 epochs would take over a day each on this GPU.
+# max_frames_per_batch (OpenHands inputs have no frame cap): length-grouped batches of at most this
+# many padded frames (batch size x longest clip, asl_ml.retrain.LengthGroupedBatches); no clip is cut.
+# Measured peak reserved GPU memory, forward + backward + AdamW on the longest real batch (RTX 4060,
+# 8 GB; the desktop uses about 0.5): ST-GCN 4.6 GB at 14400 (6.1 at 19200, about the same batches per
+# epoch), SL-GCN 5.9 GB at 4800 (7.8 at 6400). The longest possible clip alone (830 frames: 664 x the
+# speed augmentation's 1.25) needs 0.3 GB on ST-GCN and 1.2 GB on SL-GCN.
+arch_train:
+  openhands-stgcn: {max_frames_per_batch: 14400}
+  openhands-slgcn: {batch_size: 32, epochs: 30, max_frames_per_batch: 4800}
+# I3D: the base config's 100 epochs do not fit on one laptop GPU; ASL Citizen I3D's optimizer
+# settings, epochs set from the measured epoch time.
+i3d_train:
+  epochs: 12
+  batch_size: 6
+  lr: 1.0e-3
+  weight_decay: 1.0e-8
+  label_smoothing: 0.1
+  amp: true
+  # Host memory: 8 workers x prefetch 2 with a pinned val batch of 12 (460 MB each) ran free RAM to
+  # 0 at validation and hit a CUDA out-of-memory in pinning. Val and test scores do not depend on
+  # these loader settings (eval mode, one fixed-size clip per sample).
+  num_workers: 4
+  prefetch_factor: 1
+  val_batch_size: 6  # val and test loaders; not pinned
+runs:
+  # init: entry of external_baselines.yaml to start from (weights checked against its sha256).
+  # Cheap models first, so results arrive early.
+  asl-citizen-stgcn-scratch-vidaug-v1: {arch: asl-citizen-stgcn}
+  asl-citizen-stgcn-ft-vidaug-v1: {arch: asl-citizen-stgcn, init: asl-citizen-stgcn}
+  openhands-stgcn-scratch-vidaug-v1: {arch: openhands-stgcn}
+  openhands-stgcn-wlasl-ft-vidaug-v1: {arch: openhands-stgcn, init: openhands-wlasl-stgcn}
+  kaggle-islr-1st-scratch-vidaug-v1: {arch: kaggle-islr-1st}
+  kaggle-islr-1st-ft-vidaug-v1: {arch: kaggle-islr-1st, init: kaggle-islr-1st}
+  openhands-slgcn-scratch-vidaug-v1: {arch: openhands-slgcn}
+  openhands-slgcn-wlasl-ft-vidaug-v1: {arch: openhands-slgcn, init: openhands-wlasl-slgcn}
+  # The 30-epoch run above is under-trained; same settings for 100 epochs (train: run overrides).
+  openhands-slgcn-scratch-e100-vidaug-v1: {arch: openhands-slgcn, train: {epochs: 100}}
+  i3d-scratch-vidaug-v1: {arch: i3d}
+  i3d-ft-vidaug-v1: {arch: i3d, init: asl-citizen-i3d}
+  i3d-wlasl-ft-vidaug-v1: {arch: i3d, init: wlasl-i3d}

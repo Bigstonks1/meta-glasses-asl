@@ -25,7 +25,7 @@ from torch import nn
 
 from asl_ml.data import build_items, data_root, gloss_to_label, load_vocab, read_split
 from asl_ml.landmarks import load_npz
-from asl_ml.preprocess import load_keypoint_set, preprocess
+from asl_ml.preprocess import model_input
 from asl_ml.train import pick_device
 
 UNCALIBRATED = "model_uncalibrated.pt"
@@ -43,15 +43,11 @@ class TemperatureScaled(nn.Module):
 
 
 def logits_for(model, cfg: dict, paths: list[Path], device, batch_size: int = 64) -> np.ndarray:
-    kps = load_keypoint_set(cfg["keypoint_set"])
+    if cfg.get("num_frames") is None:  # variable-length input: one clip at a time, unpadded
+        batch_size = 1
     out = []
     for i in range(0, len(paths), batch_size):
-        x = np.stack(
-            [
-                preprocess(load_npz(p)[0], kps, cfg["normalization"], cfg["num_frames"])
-                for p in paths[i : i + batch_size]
-            ]
-        )
+        x = np.stack([model_input(load_npz(p)[0], cfg) for p in paths[i : i + batch_size]])
         with torch.no_grad():
             out.append(model(torch.from_numpy(x).to(device)).float().cpu().numpy())
     return np.concatenate(out)
@@ -127,6 +123,13 @@ def calibrate(
         "fitted_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
+    bake_temperature(model_dir, source, t, report)
+    return report
+
+
+def bake_temperature(model_dir: Path, source: Path, t: float, report: dict) -> None:
+    """model.pt becomes a wrapper returning logits / T; the original moves to UNCALIBRATED."""
+    uncal = model_dir / UNCALIBRATED
     inner = torch.jit.load(str(source), map_location="cpu").eval()
     wrapped = torch.jit.script(TemperatureScaled(inner, t).eval())
     tmp = model_dir / "model.tmp.pt"
@@ -135,7 +138,6 @@ def calibrate(
         os.replace(model_dir / "model.pt", uncal)
     os.replace(tmp, model_dir / "model.pt")
     (model_dir / "calibration.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
-    return report
 
 
 def main(argv=None) -> None:
