@@ -154,6 +154,19 @@ let session: Promise<string> | null = null;
 let sessionIdOf = '';
 
 /** After a stream error the device session can be left unusable: stop it so the next window opens a fresh one. */
+/**
+ * The SDK's hingesClosed error only fires on a live stream. Folded glasses usually
+ * fail earlier (no session, or a timeout), so read the hinge from the device list.
+ */
+async function foldedMessage(d: DatNative): Promise<string | null> {
+  try {
+    const devices = await d.getDevices();
+    return devices.some((x) => /closed/i.test(x.hingeState ?? '')) ? STREAM_ERRORS.hingesClosed : null;
+  } catch {
+    return null;
+  }
+}
+
 async function dropSession(d: DatNative, id: string) {
   session = null;
   if (id) await d.stopSession(id).catch(() => {});
@@ -245,6 +258,8 @@ export function createGlassesSource(
     async start() {
       if (!dat) throw new Error(NOT_IN_BUILD);
       const d = dat;
+      const folded = await foldedMessage(d);
+      if (folded) throw new Error(folded);
       const exporter = d.setFrameExport ? (d as Exporter) : null;
       streamError = null;
       shots = [];
@@ -307,7 +322,7 @@ export function createGlassesSource(
         errorSub?.remove();
         await d.removeCameraFromSession(sessionId).catch(() => {});
         await dropSession(d, sessionId);
-        throw new Error(streamError ?? (e instanceof Error ? e.message : String(e)));
+        throw new Error(streamError ?? (await foldedMessage(d)) ?? (e instanceof Error ? e.message : String(e)));
       }
       loop = exporter ? collect(exporter) : grab(d);
       loop.catch(() => {}); // surfaced by stop()

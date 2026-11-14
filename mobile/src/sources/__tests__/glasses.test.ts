@@ -147,6 +147,28 @@ describe('glasses source', () => {
     expect(capture.frames[0].uri).toBe('file:///tmp/a.jpg');
   });
 
+  it('says the glasses are folded before opening a session when the hinge is closed', async () => {
+    const { dat, now } = fakeDat();
+    dat.getDevices.mockResolvedValue([
+      { identifier: 'd1', name: 'Oakley Meta HSTN', linkState: 'connected', deviceType: 'oakleyMetaHSTN', hingeState: 'closed' },
+    ] as never);
+    await expect(createGlassesSource(dat, now, resize).start()).rejects.toThrow('The glasses are folded');
+    expect(dat.createSession).not.toHaveBeenCalled();
+  });
+
+  it('says the glasses are folded when they were folded while the camera was starting', async () => {
+    const { dat, now } = fakeDat();
+    let hingeState = 'open';
+    dat.getDevices.mockImplementation(async () => [
+      { identifier: 'd1', name: 'Oakley Meta HSTN', linkState: 'connected', deviceType: 'oakleyMetaHSTN', hingeState },
+    ]);
+    dat.addCameraToSession.mockImplementationOnce(async () => {
+      hingeState = 'closed';
+      throw new Error('no eligible device');
+    });
+    await expect(createGlassesSource(dat, now, resize).start()).rejects.toThrow('The glasses are folded');
+  });
+
   it('reports status and starts registration through the Meta AI app', async () => {
     expect(await glassesStatus(fakeDat().dat)).toEqual({ ready: true, text: 'Ready: Oakley Meta HSTN.' });
     const { dat } = fakeDat({ registered: false });
