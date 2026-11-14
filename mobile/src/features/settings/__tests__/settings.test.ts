@@ -1,5 +1,7 @@
 import { fakeServer } from '../../../test/fakeServer';
-import { normalizeServerUrl, validateServerUrl } from '../settings';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+import { loadSettings, normalizeServerUrl, saveSettings, validateServerUrl } from '../settings';
 import { testConnection } from '../testConnection';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -18,6 +20,16 @@ describe('server address', () => {
     for (const bad of ['', 'not a url', 'http://', '192.168.1.20:99999', 'ftp://host']) {
       expect(validateServerUrl(bad)).toContain('Enter a full address');
     }
+  });
+});
+
+describe('capture window', () => {
+  it('defaults to 2.5 s for settings saved before the option existed, and keeps a saved choice', async () => {
+    await AsyncStorage.setItem('glasssign.settings.v1', JSON.stringify({ serverUrl: 'http://192.168.0.15:8001' }));
+    const old = await loadSettings();
+    expect(old.windowMs).toBe(2500);
+    await saveSettings({ ...old, windowMs: 5500 });
+    expect((await loadSettings()).windowMs).toBe(5500);
   });
 });
 

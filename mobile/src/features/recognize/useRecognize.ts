@@ -11,6 +11,8 @@ export type { Phase, RecognizeState, Settled } from './recognizer';
 
 type Options = {
   network?: LatencyReport['network'];
+  /** Longest capture window in ms; runRecognition's default (FR2) when unset. */
+  maxWindowMs?: number;
   /** Called once per finished attempt (not for cancelled windows). */
   onSettled?: (settled: Settled) => void;
 };
@@ -23,17 +25,17 @@ type Options = {
 export function useRecognize(client: ApiClient, getSource: () => FrameSource, sessionId: string, opts: Options = {}) {
   const [state, setState] = useState<RecognizeState>({ phase: 'idle' });
   const [recognizer] = useState(() => createRecognizer(setState));
-  const { network, onSettled } = opts;
+  const { network, maxWindowMs, onSettled } = opts;
 
   const toggle = useCallback(() => {
     recognizer.toggle((stopRequested, hooks) => {
       AccessibilityInfo.announceForAccessibility('Recognizing. The camera is on.');
       return runRecognition(
-        { client, source: getSource(), sessionId, network, speak: (text) => speak(text), ...hooks },
+        { client, source: getSource(), sessionId, network, maxWindowMs, speak: (text) => speak(text), ...hooks },
         stopRequested,
       );
     }, onSettled);
-  }, [recognizer, client, getSource, sessionId, network, onSettled]);
+  }, [recognizer, client, getSource, sessionId, network, maxWindowMs, onSettled]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {

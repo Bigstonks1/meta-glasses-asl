@@ -58,6 +58,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
   );
   const { state, toggle } = useRecognize(client, getSource, batch.id, {
     network: settings.network,
+    maxWindowMs: settings.windowMs,
     onSettled: (settled) =>
       setBatch((b) => {
         const n = b.trials.length + 1;
@@ -108,7 +109,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
         {live ? (
-          <Capturing startedAt={state.startedAt} />
+          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} />
         ) : (
           <>
             <View style={styles.block}>

@@ -42,6 +42,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
   );
   const { state, toggle } = useRecognize(client, getSource, sessionId, {
     network: settings.network,
+    maxWindowMs: settings.windowMs,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
@@ -107,7 +108,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
         {live ? (
-          <Capturing startedAt={state.startedAt} />
+          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
@@ -192,7 +193,7 @@ export function Hero({
 }
 
 /** The violet camera-on state (US5); shared with the Trials screen. */
-export function Capturing({ startedAt }: { startedAt?: number }) {
+export function Capturing({ startedAt, windowMs = MAX_WINDOW_MS }: { startedAt?: number; windowMs?: number }) {
   const reduceMotion = useReduceMotion();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -200,7 +201,7 @@ export function Capturing({ startedAt }: { startedAt?: number }) {
     return () => clearInterval(id);
   }, []);
   // No startedAt yet: the camera is still starting (the glasses take ~1-2 s), so the clock hasn't begun.
-  const remaining = startedAt === undefined ? MAX_WINDOW_MS : Math.max(0, MAX_WINDOW_MS - (now - startedAt));
+  const remaining = startedAt === undefined ? windowMs : Math.max(0, windowMs - (now - startedAt));
 
   return (
     <View style={styles.heroBlock} testID="recognizing" accessibilityLiveRegion="assertive">
@@ -213,7 +214,7 @@ export function Capturing({ startedAt }: { startedAt?: number }) {
       </Text>
       {reduceMotion ? null : (
         <View style={styles.track}>
-          <View style={[styles.fill, { width: `${(remaining / MAX_WINDOW_MS) * 100}%` }]} />
+          <View style={[styles.fill, { width: `${(remaining / windowMs) * 100}%` }]} />
         </View>
       )}
     </View>
