@@ -55,6 +55,7 @@ export function createMockSource(
   const now = opts.now ?? Date.now;
   const load = opts.load ?? (() => loadUris(MOCK_SETS[opts.set ?? 'hands']));
   let startedAt = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
 
   return {
     kind: 'mock',
@@ -71,5 +72,21 @@ export function createMockSource(
       }));
       return { frames, fps: TARGET_FPS, sourceResolution: MOCK_RESOLUTION };
     },
+    /** Replays the bundled frames in a loop at 15 fps; t_ms is the nominal frame time. */
+    async startStream(onFrame) {
+      const uris = await load();
+      clearInterval(timer);
+      let i = 0;
+      timer = setInterval(() => {
+        onFrame({ uri: uris[i % uris.length], t_ms: Math.round((i * 1000) / TARGET_FPS) });
+        i++;
+      }, 1000 / TARGET_FPS);
+      return { fps: TARGET_FPS, sourceResolution: MOCK_RESOLUTION };
+    },
+    async stopStream() {
+      clearInterval(timer);
+      timer = undefined;
+    },
+    releaseFrames() {}, // bundled assets, nothing to delete
   };
 }

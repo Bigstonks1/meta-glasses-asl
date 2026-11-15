@@ -125,6 +125,67 @@ describe('glasses source', () => {
     expect(listeners.get('onVideoFrame')?.size ?? 0).toBe(0);
   });
 
+  it('streams exported frames on the session clock until stopStream, then detaches', async () => {
+    const { dat, calls, listeners } = fakeDat();
+    let t = 5_000;
+    const emitFrame = (n: number) =>
+      [...(listeners.get('onVideoFrame') ?? [])].forEach((fn) =>
+        fn({ timestamp: t, width: 360, height: 640, filePath: `/tmp/s${n}.jpg` }),
+      );
+    const streamDat = Object.assign(dat, {
+      setFrameExport: jest.fn(async (on: boolean) => {
+        if (on) setTimeout(() => emitFrame(0), 0);
+      }),
+    });
+    const source = createGlassesSource(streamDat, () => t, resize);
+    const frames: { uri: string; t_ms: number }[] = [];
+    const onError = jest.fn();
+    await expect(source.startStream((f) => frames.push(f), onError)).resolves.toEqual({ fps: 15 });
+    t += 70;
+    emitFrame(1);
+    await source.stopStream();
+    emitFrame(2); // after stop: ignored
+
+    expect(frames).toEqual([
+      { uri: 'file:///tmp/s0.jpg', t_ms: 0 },
+      { uri: 'file:///tmp/s1.jpg', t_ms: 70 },
+    ]);
+    expect(streamDat.setFrameExport.mock.calls).toEqual([[true], [false]]);
+    expect(calls).toEqual(['attach', 'detach']);
+    expect(listeners.get('onVideoFrame')?.size ?? 0).toBe(0);
+    expect(listeners.get('onStreamError')?.size ?? 0).toBe(0);
+    expect(dat.stopSession).not.toHaveBeenCalled(); // the device session stays open
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports a stream error mid-stream through onError', async () => {
+    const { dat, listeners } = fakeDat();
+    const streamDat = Object.assign(dat, {
+      setFrameExport: jest.fn(async (on: boolean) => {
+        if (on) {
+          setTimeout(() =>
+            listeners.get('onVideoFrame')?.forEach((fn) => fn({ timestamp: 1, width: 1, height: 1, filePath: '/tmp/a.jpg' })),
+          );
+        }
+      }),
+    });
+    const source = createGlassesSource(streamDat, () => 0, resize);
+    const onError = jest.fn();
+    await source.startStream(() => {}, onError);
+    listeners.get('onStreamError')?.forEach((fn) => fn({ type: 'thermalCritical' }));
+    await flush();
+    expect(onError.mock.calls[0][0].message).toContain('too hot');
+    await source.stopStream();
+    expect(dat.stopSession).toHaveBeenCalled(); // a broken session is dropped
+  });
+
+  it('refuses to stream without the export patch', async () => {
+    const { dat, now } = fakeDat();
+    await expect(createGlassesSource(dat, now, resize).startStream(() => {}, () => {})).rejects.toThrow(
+      'Always listening needs the glasses video export',
+    );
+  });
+
   it('does not open the window until the first stream frame arrives', async () => {
     const { dat, listeners } = fakeDat();
     let on = false;

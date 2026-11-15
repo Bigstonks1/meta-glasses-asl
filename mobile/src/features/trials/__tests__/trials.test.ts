@@ -18,6 +18,7 @@ const outcome = (tts?: number): RecognitionOutcome => ({
   latency: {
     request_id: 'req-1',
     source: 'mock',
+    mode: 'push',
     capture_start_ms_epoch: 1000,
     capture_end_ms_epoch: 3500,
     request_sent_ms_epoch: 3600,

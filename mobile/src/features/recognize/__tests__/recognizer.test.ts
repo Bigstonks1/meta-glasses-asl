@@ -9,6 +9,7 @@ const OUTCOME: RecognitionOutcome = {
   latency: {
     request_id: 'req-1',
     source: 'mock',
+    mode: 'push',
     capture_start_ms_epoch: 1,
     capture_end_ms_epoch: 2,
     request_sent_ms_epoch: 3,

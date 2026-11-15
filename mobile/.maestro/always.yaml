@@ -1,0 +1,31 @@
+# FR12 always-on listening with the mock source against the Prism mock (`npm run mock:api`).
+appId: edu.boisestate.glasssign
+env:
+  METRO_URL: http%3A%2F%2F10.0.2.2%3A8092
+---
+- runFlow: subflows/launch.yaml
+- extendedWaitUntil:
+    visible: "Server ready"
+    timeout: 20000
+- tapOn:
+    id: "always-toggle"
+    waitToSettleTimeoutMs: 300 # the countdown and pulse keep the UI busy
+- extendedWaitUntil:
+    visible:
+      id: "listening-indicator"
+    timeout: 10000
+- assertVisible: "Turns off in.*"
+# Prism answers each chunk with one example segment whose speak_text is "string".
+- extendedWaitUntil:
+    visible:
+      id: "transcript-latest"
+      text: "string"
+    timeout: 20000
+- tapOn:
+    id: "always-toggle"
+    waitToSettleTimeoutMs: 300
+- extendedWaitUntil:
+    visible: "Always listening is off."
+    timeout: 15000
+- assertNotVisible:
+    id: "listening-indicator"

@@ -10,6 +10,11 @@ export type RecognitionResult = components['schemas']['RecognitionResult'];
 export type Prediction = components['schemas']['Prediction'];
 export type LatencyReport = components['schemas']['LatencyReport'];
 export type FrameSourceKind = components['schemas']['FrameSource'];
+export type StreamSessionRequest = components['schemas']['StreamSessionRequest'];
+export type StreamSession = components['schemas']['StreamSession'];
+export type StreamChunkMeta = components['schemas']['StreamChunkMeta'];
+export type StreamChunkResult = components['schemas']['StreamChunkResult'];
+export type Segment = components['schemas']['Segment'];
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 
@@ -73,13 +78,8 @@ export async function getModel(client: ApiClient, timeoutMs = 4000): Promise<Mod
 
 export type FrameUpload = { uri: string };
 
-/** POST /v1/recognize/frames as multipart: one `meta` JSON part plus one `frames` part per JPEG. */
-export async function recognizeFrames(
-  client: ApiClient,
-  meta: FramesMeta,
-  frames: FrameUpload[],
-  timeoutMs = 20000,
-): Promise<{ result: RecognitionResult; payloadBytes?: number }> {
+/** A multipart form with one `meta` JSON part plus one `frames` part per JPEG; also returns the total JPEG bytes. */
+async function framesForm(meta: object, frames: FrameUpload[]): Promise<{ form: FormData; payloadBytes?: number }> {
   const form = new FormData();
   form.append('meta', JSON.stringify(meta));
   let payloadBytes: number | undefined = 0;
@@ -87,6 +87,17 @@ export async function recognizeFrames(
     const bytes = await appendJpeg(form, 'frames', frames[i].uri, `frame_${String(i).padStart(2, '0')}.jpg`);
     payloadBytes = bytes === undefined || payloadBytes === undefined ? undefined : payloadBytes + bytes;
   }
+  return { form, payloadBytes };
+}
+
+/** POST /v1/recognize/frames as multipart: one `meta` JSON part plus one `frames` part per JPEG. */
+export async function recognizeFrames(
+  client: ApiClient,
+  meta: FramesMeta,
+  frames: FrameUpload[],
+  timeoutMs = 20000,
+): Promise<{ result: RecognitionResult; payloadBytes?: number }> {
+  const { form, payloadBytes } = await framesForm(meta, frames);
   const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
     client.POST('/v1/recognize/frames', {
       // The typed body documents the shape; the serializer sends the prebuilt multipart form.
@@ -97,6 +108,49 @@ export async function recognizeFrames(
   );
   if (!data) throw new ApiError(describeError(error, response.status), response.status);
   return { result: data, payloadBytes };
+}
+
+/** POST /v1/sessions: starts an always-on listening session (FR12). */
+export async function createStreamSession(
+  client: ApiClient,
+  body: StreamSessionRequest,
+  timeoutMs = 20000,
+): Promise<StreamSession> {
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.POST('/v1/sessions', { body, signal }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return data;
+}
+
+/** POST /v1/sessions/{id}/frames as multipart, like recognizeFrames. A 404 means the session expired. */
+export async function postStreamChunk(
+  client: ApiClient,
+  sessionId: string,
+  meta: StreamChunkMeta,
+  frames: FrameUpload[],
+  timeoutMs = 20000,
+): Promise<{ result: StreamChunkResult; payloadBytes?: number }> {
+  const { form, payloadBytes } = await framesForm(meta, frames);
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.POST('/v1/sessions/{session_id}/frames', {
+      params: { path: { session_id: sessionId } },
+      body: { meta, frames: frames.map((f) => f.uri) },
+      bodySerializer: () => form,
+      signal,
+    }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return { result: data, payloadBytes };
+}
+
+/** DELETE /v1/sessions/{id}: stops listening; `segments` holds a sign still in progress, if any. */
+export async function endStreamSession(client: ApiClient, sessionId: string, timeoutMs = 10000): Promise<StreamChunkResult> {
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.DELETE('/v1/sessions/{session_id}', { params: { path: { session_id: sessionId } }, signal }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return data;
 }
 
 export async function reportLatency(client: ApiClient, report: LatencyReport): Promise<void> {

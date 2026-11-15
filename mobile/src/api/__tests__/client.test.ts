@@ -1,6 +1,15 @@
 import { fakeServer, RESULT } from '../../test/fakeServer';
 import { appendJpeg } from '../appendJpeg';
-import { ApiError, createApiClient, getHealth, recognizeFrames, reportLatency } from '../client';
+import {
+  ApiError,
+  createApiClient,
+  createStreamSession,
+  endStreamSession,
+  getHealth,
+  postStreamChunk,
+  recognizeFrames,
+  reportLatency,
+} from '../client';
 
 jest.mock('../appendJpeg', () => ({
   appendJpeg: jest.fn(async () => 1000),
@@ -66,6 +75,7 @@ describe('api client', () => {
     const report = {
       request_id: 'req-1',
       source: 'mock' as const,
+      mode: 'push' as const,
       capture_start_ms_epoch: 1,
       capture_end_ms_epoch: 2,
       request_sent_ms_epoch: 3,
@@ -73,5 +83,35 @@ describe('api client', () => {
     };
     await reportLatency(client, report);
     expect(server.latencyReports()).toEqual([report]);
+  });
+
+  it('creates, feeds and ends a stream session', async () => {
+    const server = fakeServer();
+    const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: server.fetch });
+
+    const session = await createStreamSession(client, { source: 'mock', fps: 15, top_k: 3 });
+    expect(session.session_id).toBe('sess-1');
+    expect(server.calls[0]).toMatchObject({ method: 'POST', path: '/v1/sessions', body: { source: 'mock', fps: 15, top_k: 3 } });
+
+    const meta = { seq: 0, fps: 15, frame_timestamps_ms: [0, 67] };
+    const { result, payloadBytes } = await postStreamChunk(client, 'sess-1', meta, [{ uri: 'a.jpg' }, { uri: 'b.jpg' }]);
+    expect(result.request_id).toBe('chunk-1');
+    expect(payloadBytes).toBe(2000);
+    expect(server.calls[1]).toMatchObject({ method: 'POST', path: '/v1/sessions/sess-1/frames' });
+    expect(appendSpy).toHaveBeenCalledWith('meta', JSON.stringify(meta));
+    expect(appendJpeg).toHaveBeenCalledTimes(2);
+
+    await expect(endStreamSession(client, 'sess-1')).resolves.toMatchObject({ segments: [] });
+    expect(server.calls[2]).toMatchObject({ method: 'DELETE', path: '/v1/sessions/sess-1' });
+  });
+
+  it('reports an expired stream session as a 404 ApiError', async () => {
+    const server = fakeServer();
+    const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: server.fetch });
+    const error = await postStreamChunk(client, 'gone', { seq: 0, fps: 15, frame_timestamps_ms: [0] }, [{ uri: 'a.jpg' }]).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 404 });
   });
 });

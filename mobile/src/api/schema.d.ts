@@ -133,13 +133,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** [Stretch] Start an always-on listening session */
+        post: operations["createStreamSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{session_id}/frames": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * [Stretch] Upload the next chunk of frames; returns any signs finished so far
+         * @description Chunks are sent in order (`seq` 0, 1, 2, ...). Consecutive chunks may overlap in time; the
+         *     server de-duplicates by `t_ms` (milliseconds since the session's first frame). A sign that
+         *     spans chunks is reported once, in the response to the chunk where its segment ends.
+         *     A repeated `seq` is answered idempotently with no new segments; a gap in `seq` is accepted.
+         */
+        post: operations["postStreamChunk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** [Stretch] Stop listening; finalizes any sign in progress and drops the buffer */
+        delete: operations["endStreamSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "bad_request" | "unauthorized" | "payload_too_large" | "model_not_loaded" | "not_implemented" | "internal";
+            code: "bad_request" | "unauthorized" | "payload_too_large" | "model_not_loaded" | "not_implemented" | "session_not_found" | "internal";
             message: string;
             request_id?: string;
         };
@@ -147,7 +204,7 @@ export interface components {
             /** @enum {string} */
             status: "ok" | "degraded";
             model_loaded: boolean;
-            /** @example 1.1.1 */
+            /** @example 1.2.0 */
             api_version: string;
         };
         ModelInfo: {
@@ -296,6 +353,14 @@ export interface components {
             payload_bytes?: number;
             /** @enum {string} */
             network?: "wifi" | "hotspot" | "tunnel" | "unknown";
+            /**
+             * @description `stream` = always-on session (FR12). Then `request_id` is the chunk's, and `capture_end_ms_epoch` is the segment end on the client clock
+             * @default push
+             * @enum {string}
+             */
+            mode: "push" | "stream";
+            /** @description Stream mode only. The `segment_id` that was spoken */
+            segment_id?: string;
         };
         SentenceRequest: {
             /**
@@ -311,6 +376,77 @@ export interface components {
             /** @example I want coffee. */
             sentence: string;
             model?: string;
+        };
+        StreamSessionRequest: {
+            /** @description Optional client id, echoed back */
+            client_session_id?: string;
+            source: components["schemas"]["FrameSource"];
+            /** @description Nominal upload frame rate */
+            fps: number;
+            /** @default 3 */
+            top_k: number;
+        };
+        StreamSession: {
+            session_id: string;
+            client_session_id?: string;
+            model_id: string;
+            /**
+             * @description The session is dropped if no chunk arrives for this long
+             * @example 10
+             */
+            idle_timeout_s: number;
+            /**
+             * @description Hard cap on session length (the app also turns listening off on its own timeout)
+             * @example 120
+             */
+            max_session_s: number;
+            /** @example 45 */
+            max_chunk_frames: number;
+            /**
+             * @description Suggested chunk duration (chunks may overlap)
+             * @example 2000
+             */
+            recommended_chunk_ms: number;
+        };
+        StreamChunkMeta: {
+            seq: number;
+            client_request_id?: string;
+            fps: number;
+            /** @description Per-frame t_ms since the session's first frame (same length and order as `frames`) */
+            frame_timestamps_ms: number[];
+            source_resolution?: number[];
+        };
+        StreamChunkRequest: {
+            meta: components["schemas"]["StreamChunkMeta"];
+            frames: string[];
+        };
+        Segment: {
+            segment_id: string;
+            /** @description t_ms of the segment's first frame (session clock) */
+            start_ms: number;
+            end_ms: number;
+            /**
+             * @description Same meaning as RecognitionResult.status; segments without hands are never emitted
+             * @enum {string}
+             */
+            status: "recognized" | "low_confidence";
+            predictions: components["schemas"]["Prediction"][];
+            /** @description Exactly what the app should say for this sign (fallback phrase if low_confidence) */
+            speak_text: string;
+            hands_detected_ratio?: number;
+        };
+        StreamChunkResult: {
+            session_id: string;
+            request_id: string;
+            client_request_id?: string;
+            seq?: number;
+            /** @description Signs finished since the previous response, in time order (often empty) */
+            segments: components["schemas"]["Segment"][];
+            /** @description True if a sign appears to be in progress at the end of this chunk (for a UI cue) */
+            signing: boolean;
+            hands_in_view?: boolean;
+            model_id: string;
+            timings: components["schemas"]["StageTimings"];
         };
     };
     responses: {
@@ -359,8 +495,19 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Unknown session, or it ended or timed out */
+        SessionNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
-    parameters: never;
+    parameters: {
+        SessionId: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -536,6 +683,91 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    createStreamSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Session created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ModelNotLoaded"];
+        };
+    };
+    postStreamChunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["StreamChunkRequest"];
+            };
+        };
+        responses: {
+            /** @description Chunk accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamChunkResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["SessionNotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ModelNotLoaded"];
+        };
+    };
+    endStreamSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session ended. `segments` holds a final sign that was still in progress, if any */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamChunkResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["SessionNotFound"];
             501: components["responses"]["NotImplemented"];
         };
     };
