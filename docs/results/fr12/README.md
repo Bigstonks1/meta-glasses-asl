@@ -41,5 +41,5 @@ copied verbatim from `<artifacts>/eval/<model_id>/segment.md`. Aggregate metrics
 - Clean webcam landmarks at ~30 fps, not glasses frames (~14 fps, portrait, moving camera).
 - No grammar, fingerspelling, or non-manual markers. Isolated-sign vocabulary only.
 - Development note: one untuned smoke run on 300 test clips was made while writing the script
-  (pipeline check), and the first tuning run also computed test numbers. Neither informed any
+  (pipeline check), and the first tuning run also computed test numbers, deleted unread. Neither informed any
   choice. Tuning used val only, and the tables here are the single final test evaluation.
