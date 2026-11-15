@@ -26,6 +26,7 @@ ASL_ASPECT_REF=4:3 ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn a
 | `ASL_SERVER_TIMINGS_LOG` | JSONL of per-request server stage timings keyed by `request_id` (no frames or landmarks). Default: `server_timings.jsonl` next to the telemetry log. |
 | `ASL_CORS_ORIGINS` | Comma-separated browser origins allowed by CORS (no credentials). Default: Expo web dev, `http://localhost:8091,http://127.0.0.1:8091`. `*` allows any origin; empty disables CORS. Preflights are answered before the API-key check. |
 | `ASL_DEBUG_VIEW` | `1` opens a dev-only OpenCV window showing what the model received for the latest frames request (see below). Off by default. |
+| `ASL_LANDMARK_STORE` | Directory for the glasses test set. If set, frames requests with `store_landmarks: true` have their raw landmarks and frame size saved there (never frames or predictions). Unset: such requests are answered, not stored. |
 | `ASL_ASPECT_REF` | Frame shape the model was trained on, e.g. `4:3`. If set, `/v1/recognize/frames` rescales landmark y so frames of any shape match it (`asl_ml.preprocess.correct_aspect`). **Set it to `4:3` for the current models** (ASL Citizen is 640×480; the glasses send portrait frames). Unset: no correction. Not applied to `/v1/recognize/landmarks`. |
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
@@ -147,6 +148,19 @@ uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl
 Watch a running degrade job: `uv run python -m asl_ml.progress` (matplotlib window, refreshes
 every 10 s: per-condition clips done / expected, mean hand-frame ratio vs clean on the same clips,
 overall ETA; `--once` prints a text table).
+
+### Glasses test set (E4)
+
+Protocol: `../docs/glasses-test-protocol.md`. The server stores landmarks only for requests with
+`store_landmarks: true` (the app's Test-set recording toggle) and only when started with
+`ASL_LANDMARK_STORE=<dir>`. It writes `<request_id>.npz` (raw landmarks + `frame_size`, no frames)
+and `index.jsonl` (no predictions). On the laptop:
+
+```bash
+uv run python -m asl_ml.glasses signs --n 50 --seed 0            # once: configs/glasses_signs.json
+uv run python -m asl_ml.glasses record --store $ASL_DATA_ROOT/glasses/store --signer S1 --lighting bright
+uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/<id>     --condition glasses=glasses/store,glasses/store/labels.csv     --condition glasses_aspect=glasses/store,glasses/store/labels.csv,aspect=4:3 --reference glasses
+```
 
 ### Frame-shape check
 

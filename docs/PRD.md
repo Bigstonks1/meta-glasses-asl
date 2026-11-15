@@ -173,9 +173,11 @@ Literature check done 2026-11-07 (targeted search for egocentric/wearable sign r
 
 ### 8.2 Glasses test set [ASSUMPTION: pending IRB answer]
 
-- **Target:** 3 fluent signers × 50 signs (stratified subset of the 250) × 2 repetitions ≈ 300 clips. **Minimum:** 2 signers × 30 signs × 2.
+Protocol and tooling: [`glasses-test-protocol.md`](glasses-test-protocol.md) (2026-11-14).
+
+- **Target:** 3 fluent signers × 50 signs × 2 repetitions (one per lighting condition) ≈ 300 clips. **Minimum:** 2 signers × 30 signs × 2. The 50 signs are a seeded uniform random sample of the 250 (`backend/configs/glasses_signs.json`), not a stratified one, so no sign is chosen by how well the model does on it.
 - Recorded with the wearer standing ~1–2 m from the signer, indoors, two lighting conditions.
-- Store **landmarks + labels** for analysis. Keep raw video only if the consent form allows, encrypted and outside git.
+- Store **landmarks + labels** for analysis: the app's Test-set recording toggle sets `store_landmarks`, the server saves raw landmarks and frame size when started with `ASL_LANDMARK_STORE`, and `python -m asl_ml.glasses record` attaches labels on the laptop without showing predictions. No video is recorded by this pipeline.
 - **Gate:** no recording until Dr. Zhou confirms whether IRB review is required (ask by Nov 10). If IRB is required and can't be approved before ~Dec 1, the glasses set becomes **"the author signing, labeled as a non-fluent signer"** plus the simulated degradations. The report must state this limitation clearly.
 
 ### 8.3 Degradation pipeline (simulating the glasses domain)

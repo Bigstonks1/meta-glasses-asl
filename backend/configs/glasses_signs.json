@@ -1,0 +1,558 @@
+{
+  "vocab": "vocab_250.json",
+  "n": 50,
+  "seed": 0,
+  "method": "uniform random sample without replacement (random.Random(seed))",
+  "signs": [
+    {
+      "id": 10,
+      "gloss": "BACKYARD",
+      "english": "backyard",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "backyard",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "BACKYARD"
+      ]
+    },
+    {
+      "id": 18,
+      "gloss": "BEE1",
+      "english": "bee",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "bee",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "BEE1"
+      ]
+    },
+    {
+      "id": 24,
+      "gloss": "BITE1",
+      "english": "bite",
+      "source": "asl_citizen_topup",
+      "kaggle_sign": null,
+      "match": "topup",
+      "asl_citizen_glosses": [
+        "BITE1"
+      ]
+    },
+    {
+      "id": 25,
+      "gloss": "BLACK",
+      "english": "black",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "black",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "BLACK"
+      ]
+    },
+    {
+      "id": 35,
+      "gloss": "BYE",
+      "english": "bye",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "bye",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "BYE"
+      ]
+    },
+    {
+      "id": 37,
+      "gloss": "CAR",
+      "english": "car",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "car",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "CAR"
+      ]
+    },
+    {
+      "id": 52,
+      "gloss": "COW",
+      "english": "cow",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "cow",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "COW"
+      ]
+    },
+    {
+      "id": 55,
+      "gloss": "CRY1",
+      "english": "cry",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "cry",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "CRY1"
+      ]
+    },
+    {
+      "id": 64,
+      "gloss": "DOG1",
+      "english": "dog",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "dog",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "DOG1"
+      ]
+    },
+    {
+      "id": 66,
+      "gloss": "DONKEY",
+      "english": "donkey",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "donkey",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "DONKEY"
+      ]
+    },
+    {
+      "id": 72,
+      "gloss": "DROP",
+      "english": "drop",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "drop",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "DROP"
+      ]
+    },
+    {
+      "id": 77,
+      "gloss": "EAT1",
+      "english": "eat",
+      "source": "asl_citizen_topup",
+      "kaggle_sign": null,
+      "match": "topup",
+      "asl_citizen_glosses": [
+        "EAT1"
+      ]
+    },
+    {
+      "id": 79,
+      "gloss": "ELEPHANT",
+      "english": "elephant",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "elephant",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "ELEPHANT"
+      ]
+    },
+    {
+      "id": 80,
+      "gloss": "ELEVATOR1",
+      "english": "elevator",
+      "source": "asl_citizen_topup",
+      "kaggle_sign": null,
+      "match": "topup",
+      "asl_citizen_glosses": [
+        "ELEVATOR1"
+      ]
+    },
+    {
+      "id": 84,
+      "gloss": "FALL2",
+      "english": "fall",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "fall",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "FALL2"
+      ]
+    },
+    {
+      "id": 90,
+      "gloss": "FINGER",
+      "english": "finger",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "finger",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "FINGER"
+      ]
+    },
+    {
+      "id": 91,
+      "gloss": "FINISH",
+      "english": "finish",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "finish",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "FINISH"
+      ]
+    },
+    {
+      "id": 98,
+      "gloss": "FOREIGNER1",
+      "english": "foreigner",
+      "source": "asl_citizen_topup",
+      "kaggle_sign": null,
+      "match": "topup",
+      "asl_citizen_glosses": [
+        "FOREIGNER1"
+      ]
+    },
+    {
+      "id": 103,
+      "gloss": "GIRL",
+      "english": "girl",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "girl",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "GIRL"
+      ]
+    },
+    {
+      "id": 107,
+      "gloss": "GRANDMOTHER",
+      "english": "grandma",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "grandma",
+      "match": "manual",
+      "asl_citizen_glosses": [
+        "GRANDMOTHER"
+      ]
+    },
+    {
+      "id": 111,
+      "gloss": "HAIR2",
+      "english": "hair",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "hair",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "HAIR2"
+      ]
+    },
+    {
+      "id": 120,
+      "gloss": "HEN",
+      "english": "hen",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "hen",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "HEN"
+      ]
+    },
+    {
+      "id": 122,
+      "gloss": "HIGH",
+      "english": "high",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "high",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "HIGH"
+      ]
+    },
+    {
+      "id": 124,
+      "gloss": "HORSE",
+      "english": "horse",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "horse",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "HORSE"
+      ]
+    },
+    {
+      "id": 129,
+      "gloss": "ICECREAM",
+      "english": "ice cream",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "icecream",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "ICECREAM"
+      ]
+    },
+    {
+      "id": 130,
+      "gloss": "IF",
+      "english": "if",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "if",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "IF"
+      ]
+    },
+    {
+      "id": 136,
+      "gloss": "LATER",
+      "english": "later",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "later",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "LATER"
+      ]
+    },
+    {
+      "id": 141,
+      "gloss": "LISTEN",
+      "english": "listen",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "listen",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "LISTEN"
+      ]
+    },
+    {
+      "id": 143,
+      "gloss": "LUNCH1",
+      "english": "lunch",
+      "source": "asl_citizen_topup",
+      "kaggle_sign": null,
+      "match": "topup",
+      "asl_citizen_glosses": [
+        "LUNCH1"
+      ]
+    },
+    {
+      "id": 149,
+      "gloss": "MICROSCOPE1",
+      "english": "microscope",
+      "source": "asl_citizen_topup",
+      "kaggle_sign": null,
+      "match": "topup",
+      "asl_citizen_glosses": [
+        "MICROSCOPE1"
+      ]
+    },
+    {
+      "id": 154,
+      "gloss": "MOUSE",
+      "english": "mouse",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "mouse",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "MOUSE"
+      ]
+    },
+    {
+      "id": 156,
+      "gloss": "MOVIE1",
+      "english": "movie",
+      "source": "asl_citizen_topup",
+      "kaggle_sign": null,
+      "match": "topup",
+      "asl_citizen_glosses": [
+        "MOVIE1"
+      ]
+    },
+    {
+      "id": 158,
+      "gloss": "NIGHT1",
+      "english": "night",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "night",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "NIGHT1"
+      ]
+    },
+    {
+      "id": 163,
+      "gloss": "NOW",
+      "english": "now",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "now",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "NOW"
+      ]
+    },
+    {
+      "id": 175,
+      "gloss": "PENNY",
+      "english": "penny",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "penny",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "PENNY"
+      ]
+    },
+    {
+      "id": 180,
+      "gloss": "POLICEMAN1",
+      "english": "police",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "police",
+      "match": "manual",
+      "asl_citizen_glosses": [
+        "POLICEMAN1"
+      ]
+    },
+    {
+      "id": 186,
+      "gloss": "READ",
+      "english": "read",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "read",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "READ"
+      ]
+    },
+    {
+      "id": 193,
+      "gloss": "SAME2",
+      "english": "same",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "same",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "SAME2"
+      ]
+    },
+    {
+      "id": 194,
+      "gloss": "SCISSORS",
+      "english": "scissors",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "scissors",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "SCISSORS"
+      ]
+    },
+    {
+      "id": 200,
+      "gloss": "SICK",
+      "english": "sick",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "sick",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "SICK"
+      ]
+    },
+    {
+      "id": 204,
+      "gloss": "STAIRS",
+      "english": "stairs",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "stairs",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "STAIRS"
+      ]
+    },
+    {
+      "id": 207,
+      "gloss": "STORY1",
+      "english": "story",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "story",
+      "match": "ambiguous",
+      "asl_citizen_glosses": [
+        "STORY1"
+      ]
+    },
+    {
+      "id": 212,
+      "gloss": "TASTE",
+      "english": "taste",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "taste",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "TASTE"
+      ]
+    },
+    {
+      "id": 215,
+      "gloss": "THAT",
+      "english": "that",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "that",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "THAT"
+      ]
+    },
+    {
+      "id": 216,
+      "gloss": "THERE",
+      "english": "there",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "there",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "THERE"
+      ]
+    },
+    {
+      "id": 227,
+      "gloss": "TREE",
+      "english": "tree",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "tree",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "TREE"
+      ]
+    },
+    {
+      "id": 228,
+      "gloss": "TV",
+      "english": "tv",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "TV",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "TV"
+      ]
+    },
+    {
+      "id": 229,
+      "gloss": "UNCLE",
+      "english": "uncle",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "uncle",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "UNCLE"
+      ]
+    },
+    {
+      "id": 235,
+      "gloss": "WET",
+      "english": "wet",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "wet",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "WET"
+      ]
+    },
+    {
+      "id": 239,
+      "gloss": "WHO",
+      "english": "who",
+      "source": "kaggle+asl_citizen",
+      "kaggle_sign": "who",
+      "match": "exact",
+      "asl_citizen_glosses": [
+        "WHO"
+      ]
+    }
+  ]
+}

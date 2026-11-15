@@ -17,6 +17,9 @@ Env:
                      train clips are 640x480). If set, /v1/recognize/frames rescales landmark y
                      so frames of any shape match it (asl_ml.preprocess.correct_aspect).
                      Unset -> no correction. Not applied to /v1/recognize/landmarks.
+  ASL_LANDMARK_STORE directory for the glasses test set. If set, frames requests with
+                     store_landmarks: true have their raw landmarks (never frames) saved there
+                     (asl_server.landmark_store). Unset -> such requests are answered, not stored.
 """
 
 import json
@@ -43,6 +46,7 @@ from asl_server import API_VERSION
 from asl_server.artifact import load_artifact
 from asl_server.debug_view import DebugPayload, DebugViewer
 from asl_server.inference import EXTRACTORS, RecognitionService, load_classifier
+from asl_server.landmark_store import LandmarkStore
 from asl_server.schemas import (
     ErrorCode,
     FramesMeta,
@@ -103,6 +107,7 @@ def create_app(
     timings_log: str | Path | None = None,
     debug_viewer: DebugViewer | None = None,
     aspect_ref: str | None = None,
+    landmark_store: str | Path | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
@@ -124,6 +129,12 @@ def create_app(
 
     aspect_ref = aspect_ref if aspect_ref is not None else os.environ.get("ASL_ASPECT_REF", "")
     aspect = parse_aspect(aspect_ref) if aspect_ref.strip() else None
+
+    if landmark_store is None:
+        landmark_store = os.environ.get("ASL_LANDMARK_STORE") or None
+    store = LandmarkStore(landmark_store) if landmark_store else None
+    if store is not None:
+        log.warning("ASL_LANDMARK_STORE: storing opted-in landmarks in %s", store.root)
 
     service: RecognitionService | None = None
     if model_dir:
@@ -256,6 +267,21 @@ def create_app(
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
         response = _finish(request, result, meta.client_request_id)
+        if meta.store_landmarks:
+            if store is None:
+                log.warning("store_landmarks requested but ASL_LANDMARK_STORE is unset: not stored")
+            else:
+                await run_in_threadpool(
+                    store.save,
+                    request_id=request.state.request_id,
+                    lm=trace.landmarks,
+                    fps=meta.fps,
+                    frame_size=trace.images[0].size,
+                    source=meta.source,
+                    session_id=str(meta.session_id) if meta.session_id else None,
+                    client_request_id=meta.client_request_id,
+                    hands_detected_ratio=result.hands_detected_ratio,
+                )
         if debug_viewer is not None:
             debug_viewer.submit(
                 DebugPayload(
