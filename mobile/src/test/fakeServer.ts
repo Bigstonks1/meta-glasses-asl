@@ -57,7 +57,7 @@ export function fakeServer(opts: { result?: RecognitionResult; healthStatus?: nu
         recommended_chunk_ms: 2000,
       });
     }
-    const chunk = { session_id: 'sess-1', request_id: 'chunk-1', segments: [], signing: false, model_id: 'test-model', timings: {} };
+    const chunk = { session_id: 'sess-1', request_id: 'chunk-1', segments: [], signing: false, model_id: 'test-model', timings: { total_server_ms: 50 } };
     if (path === '/v1/sessions/sess-1/frames') return json(200, chunk);
     if (path === '/v1/sessions/sess-1' && req.method === 'DELETE') return json(200, chunk);
     if (path.startsWith('/v1/sessions/')) return json(404, { code: 'session_not_found', message: 'Session not found' });
