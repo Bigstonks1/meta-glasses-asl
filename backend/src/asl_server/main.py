@@ -11,6 +11,12 @@ Env:
                      landmarks. Joined with the telemetry by `python -m asl_server.latency`.
   ASL_CORS_ORIGINS   comma-separated browser origins allowed by CORS (default: Expo web dev on
                      localhost/127.0.0.1:8091). "*" allows any origin; empty disables CORS.
+  ASL_DEBUG_VIEW     1 -> dev-only OpenCV window showing what the model received for the latest
+                     frames request (asl_server.debug_view). In memory only. Off by default.
+  ASL_ASPECT_REF     frame shape the model was trained on, e.g. 4:3 (ASL Citizen: 99.6% of
+                     train clips are 640x480). If set, /v1/recognize/frames rescales landmark y
+                     so frames of any shape match it (asl_ml.preprocess.correct_aspect).
+                     Unset -> no correction. Not applied to /v1/recognize/landmarks.
 """
 
 import json
@@ -32,8 +38,10 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
 
+from asl_ml.preprocess import parse_aspect
 from asl_server import API_VERSION
 from asl_server.artifact import load_artifact
+from asl_server.debug_view import DebugPayload, DebugViewer
 from asl_server.inference import EXTRACTORS, RecognitionService, load_classifier
 from asl_server.schemas import (
     ErrorCode,
@@ -93,6 +101,8 @@ def create_app(
     landmarks: str | None = None,
     cors_origins: str | None = None,
     timings_log: str | Path | None = None,
+    debug_viewer: DebugViewer | None = None,
+    aspect_ref: str | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
@@ -112,17 +122,33 @@ def create_app(
         cors_origins = os.environ.get("ASL_CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
     origins = [o.strip() for o in cors_origins.split(",") if o.strip()]
 
+    aspect_ref = aspect_ref if aspect_ref is not None else os.environ.get("ASL_ASPECT_REF", "")
+    aspect = parse_aspect(aspect_ref) if aspect_ref.strip() else None
+
     service: RecognitionService | None = None
     if model_dir:
         artifact = load_artifact(model_dir)
-        service = RecognitionService(artifact, load_classifier(artifact), EXTRACTORS[landmarks]())
+        service = RecognitionService(
+            artifact, load_classifier(artifact), EXTRACTORS[landmarks](), aspect_ref=aspect
+        )
         log.info(
-            "loaded model %s from %s (landmarks: %s)", artifact.info.model_id, model_dir, landmarks
+            "loaded model %s from %s (landmarks: %s, aspect correction: %s)",
+            artifact.info.model_id,
+            model_dir,
+            landmarks,
+            aspect_ref or "off",
         )
     else:
         log.warning("ASL_MODEL_DIR not set: recognition endpoints will return 503")
 
+    if debug_viewer is None and os.environ.get("ASL_DEBUG_VIEW") == "1" and service is not None:
+        debug_viewer = DebugViewer()
+    if debug_viewer is not None:
+        debug_viewer.start()
+        log.warning("ASL_DEBUG_VIEW: dev debug window on (in memory only)")
+
     app = FastAPI(title="GlassSign Recognition API", version=API_VERSION)
+    app.state.debug_viewer = debug_viewer
 
     def require_model() -> RecognitionService:
         if service is None:
@@ -224,10 +250,25 @@ def create_app(
 
         try:
             # Off the event loop: MediaPipe takes ~0.5-1 s, and /v1/health should stay responsive.
-            result = await run_in_threadpool(svc.recognize_frames, blobs, timestamps, meta.top_k)
+            result, trace = await run_in_threadpool(
+                svc.recognize_frames, blobs, timestamps, meta.top_k
+            )
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
-        return _finish(request, result, meta.client_request_id)
+        response = _finish(request, result, meta.client_request_id)
+        if debug_viewer is not None:
+            debug_viewer.submit(
+                DebugPayload(
+                    trace=trace,
+                    result=result.model_copy(update={"request_id": request.state.request_id}),
+                    timestamps_ms=timestamps,
+                    source=meta.source,
+                    fps=meta.fps,
+                    keypoint_indices=svc.classifier.kps.indices,
+                    confidence_threshold=svc.artifact.info.confidence_threshold,
+                )
+            )
+        return response
 
     @app.post("/v1/recognize/landmarks", response_model=RecognitionResult)
     def recognize_landmarks(request: Request, body: LandmarksRequest):

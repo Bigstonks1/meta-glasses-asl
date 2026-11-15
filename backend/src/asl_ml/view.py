@@ -28,7 +28,7 @@ COLORS = {
 }
 
 
-def _connections():
+def connections():
     import mediapipe as mp
 
     s = mp.solutions
@@ -69,7 +69,7 @@ def _draw(img, pts, conns, color, w, h, radius=3):
         cv2.circle(img, px(p), radius, color, -1, cv2.LINE_AA)
 
 
-def _render(frame, xyz_t, conns, w, h):
+def render(frame, xyz_t, conns, w, h):
     hand_c, pose_c, lip_c, _ = conns
     upper = [(a, b) for a, b in pose_c if a <= 24 and b <= 24]  # skip legs
     _draw(frame, xyz_t[part_slice("pose")], upper, COLORS["pose"], w, h, 2)
@@ -113,7 +113,7 @@ def main(argv=None) -> None:
     p.add_argument("--scale", type=float, default=1.0)
     a = p.parse_args(argv)
 
-    conns = _connections()
+    conns = connections()
     cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)
     current, frames, lm, i, paused, last_check, done, delay = None, [], None, 0, False, 0.0, 0, 33
     while True:
@@ -151,7 +151,7 @@ def main(argv=None) -> None:
         idx = min(i, len(frames) - 1, len(lm) - 1)
         frame = frames[idx].copy()
         h, w = frame.shape[:2]
-        _render(frame, lm.xyz[idx], conns, w, h)
+        render(frame, lm.xyz[idx], conns, w, h)
         if i == 0:  # recount once per replay, not every frame
             done = sum(1 for f in a.dir.glob("*.npz") if not f.name.endswith(".tmp.npz"))
         hands = float(np.mean(lm.hands_detected())) if len(lm) else 0.0
