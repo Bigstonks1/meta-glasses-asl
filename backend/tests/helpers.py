@@ -39,3 +39,19 @@ def landmarks_body(n: int = 16, hand: bool = True, x: float = 0.5, **extra) -> d
         "frames": [landmark_frame(i * 66, hand, x) for i in range(n)],
         **extra,
     }
+
+
+def stream_chunk(seq: int, colors: list[tuple[int, int, int]], start_ms: int = 0, step: int = 66):
+    """multipart files for POST /v1/sessions/{id}/frames: one synthetic JPEG per color."""
+    ts = [start_ms + i * step for i in range(len(colors))]
+    meta = {"seq": seq, "fps": 15, "frame_timestamps_ms": ts}
+    files = [("meta", (None, json.dumps(meta), "application/json"))]
+    files += [("frames", (f"f{i}.jpg", jpeg(c), "image/jpeg")) for i, c in enumerate(colors)]
+    return files
+
+
+# With the stub extractor the hand's x is the frame's luminance: alternating gray levels move it,
+# a constant gray keeps it still, black means no hands.
+MOVING = [(100, 100, 100), (170, 170, 170)]
+STILL = (130, 130, 130)
+BLACK = (0, 0, 0)

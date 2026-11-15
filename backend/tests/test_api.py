@@ -19,7 +19,7 @@ def test_health_reports_model_state(client, no_model_client):
     assert client.get("/v1/health").json() == {
         "status": "ok",
         "model_loaded": True,
-        "api_version": "1.1.1",
+        "api_version": "1.2.0",
     }
     body = no_model_client.get("/v1/health").json()
     assert body["status"] == "degraded" and body["model_loaded"] is False

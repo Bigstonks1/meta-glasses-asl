@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from helpers import frames_files, landmarks_body, meta_part
+from helpers import MOVING, frames_files, landmarks_body, meta_part, stream_chunk
 from openapi_core import OpenAPI
 from openapi_core.testing import MockRequest, MockResponse
 
@@ -23,7 +23,11 @@ LATENCY = {
     "response_received_ms_epoch": 4,
 }
 
-# (client fixture, method, path, request kwargs, expected status)
+SESSION = {"source": "mock", "fps": 15}
+SID_FRAMES = "/v1/sessions/{session_id}/frames"
+
+# (client fixture, method, path, request kwargs, expected status). A {session_id} path gets a
+# fresh session (or kwargs["_sid"], e.g. an unknown one).
 CASES = [
     ("client", "get", "/v1/health", {}, 200),
     ("locked_client", "get", "/v1/health", {}, 401),
@@ -76,12 +80,29 @@ CASES = [
     ("client", "post", "/v1/telemetry/latency", {"json": LATENCY}, 204),
     ("client", "post", "/v1/telemetry/latency", {"json": {"request_id": "x"}}, 400),
     ("client", "post", "/v1/sentence", {"json": {"glosses": ["ME", "WANT", "COFFEE"]}}, 501),
+    ("client", "post", "/v1/sessions", {"json": SESSION}, 201),
+    ("client", "post", "/v1/sessions", {"json": {"fps": 15}}, 400),
+    ("locked_client", "post", "/v1/sessions", {"json": SESSION}, 401),
+    ("no_model_client", "post", "/v1/sessions", {"json": SESSION}, 503),
+    ("client", "post", SID_FRAMES, {"files": stream_chunk(0, MOVING * 6)}, 200),
+    ("client", "post", SID_FRAMES, {"files": stream_chunk(0, MOVING * 6), "_sid": "nope"}, 404),
+    ("client", "post", SID_FRAMES, {"files": stream_chunk(0, MOVING * 23)}, 413),
+    ("client", "post", SID_FRAMES, {"files": stream_chunk(0, [])}, 400),
+    ("client", "delete", "/v1/sessions/{session_id}", {}, 200),
+    ("client", "delete", "/v1/sessions/{session_id}", {"_sid": "nope"}, 404),
 ]
 
 
 @pytest.mark.parametrize(("fixture", "method", "path", "kwargs", "status"), CASES)
 def test_response_matches_contract(request, fixture, method, path, kwargs, status):
     client = request.getfixturevalue(fixture)
+    kwargs = dict(kwargs)
+    if "{session_id}" in path:
+        sid = (
+            kwargs.pop("_sid", None)
+            or client.post("/v1/sessions", json=SESSION).json()["session_id"]
+        )
+        path = path.replace("{session_id}", sid)
     resp = client.request(method.upper(), path, **kwargs)
     assert resp.status_code == status, resp.text
 

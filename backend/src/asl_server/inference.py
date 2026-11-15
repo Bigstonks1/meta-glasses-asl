@@ -204,6 +204,10 @@ class RecognitionService:
         t0 = time.perf_counter()
         return self._classify(landmarks.from_frames(frames), top_k, t0)[0]
 
+    def classify(self, lm: Landmarks, top_k: int) -> RecognitionResult:
+        """Classify landmarks as given (already aspect-corrected), e.g. one stream segment."""
+        return self._classify(lm, top_k, time.perf_counter())[0]
+
     def _classify(
         self,
         lm: Landmarks,

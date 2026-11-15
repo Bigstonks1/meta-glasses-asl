@@ -1,7 +1,7 @@
 # backend
 
 FastAPI inference server (`src/asl_server/`) + ML pipeline (`src/asl_ml/`). Python 3.12 via uv.
-Implements `../contracts/openapi.yaml` v1.1.1. See `../AGENTS.md` (Backend conventions).
+Implements `../contracts/openapi.yaml` v1.2.0. See `../AGENTS.md` (Backend conventions).
 
 - Landmarks: MediaPipe Holistic, legacy `mp.solutions.holistic` (`mediapipe==0.10.21`, the last
   line that ships it; needs `numpy<2`). Same code (`asl_ml.holistic`) for the server and the batch
@@ -27,6 +27,8 @@ ASL_ASPECT_REF=4:3 ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn a
 | `ASL_CORS_ORIGINS` | Comma-separated browser origins allowed by CORS (no credentials). Default: Expo web dev, `http://localhost:8091,http://127.0.0.1:8091`. `*` allows any origin; empty disables CORS. Preflights are answered before the API-key check. |
 | `ASL_DEBUG_VIEW` | `1` opens a dev-only OpenCV window showing what the model received for the latest frames request (see below). Off by default. |
 | `ASL_LANDMARK_STORE` | Directory for the glasses test set. If set, frames requests with `store_landmarks: true` have their raw landmarks and frame size saved there (never frames or predictions). Unset: such requests are answered, not stored. |
+| `ASL_STREAM_IDLE_TIMEOUT_S`, `ASL_STREAM_MAX_SESSION_S`, `ASL_STREAM_MAX_CHUNK_FRAMES`, `ASL_STREAM_CHUNK_MS` | Stream-session limits returned by `POST /v1/sessions` (defaults 10, 120, 45, 2000). |
+| `ASL_SEGMENTER_CONFIG` | Segmenter YAML for stream sessions. Default `configs/segmenter.yaml`. |
 | `ASL_ASPECT_REF` | Frame shape the model was trained on, e.g. `4:3`. If set, `/v1/recognize/frames` rescales landmark y so frames of any shape match it (`asl_ml.preprocess.correct_aspect`). **Set it to `4:3` for the current models** (ASL Citizen is 640×480; the glasses send portrait frames). Unset: no correction. Not applied to `/v1/recognize/landmarks`. |
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
@@ -60,6 +62,52 @@ After each `POST /v1/recognize/frames`, a window loops that request until the ne
 Keys: `q` closes the window (it reopens on the next request), space pauses, `r` replays. The
 window runs on its own thread; the hand-off adds ~0.01 ms per request. Nothing is written to
 disk: only the latest request is held in memory, replaced by the next one.
+
+## Stream sessions (FR12, always-on listening)
+
+`POST /v1/sessions` starts a session (201 with the limits above); the app then uploads short,
+possibly overlapping chunks to `POST /v1/sessions/{id}/frames` (multipart `meta` + `frames`, like
+`/v1/recognize/frames`, with per-frame `frame_timestamps_ms` on the session clock), and
+`DELETE /v1/sessions/{id}` stops listening. Per chunk the server (`asl_server/stream.py`):
+
+- decodes the JPEGs in memory, drops frames whose `t_ms` it has already seen (overlap), runs the
+  shared warm Holistic graph on the rest (serialized with the other requests), applies
+  `ASL_ASPECT_REF` correction, and appends the landmarks to the session's in-memory buffer;
+- feeds them to the rule-based segmenter (`asl_ml/segment.py`) and classifies every segment that
+  finished with the same pipeline, threshold and fallback phrase as `/v1/recognize/frames`.
+  Segments with hands in < 20% of their frames are never emitted;
+- returns those segments (each reported once, in the response to the chunk where it ends) plus
+  `signing` and `hands_in_view` for the UI.
+
+A repeated `seq` returns no new segments; gaps in `seq` are fine. More than `max_chunk_frames`
+frames -> 413; unknown, ended or expired session -> 404 `session_not_found`; no model -> 503.
+`DELETE` finalizes a sign in progress (if it is long enough) and drops the buffer. Sessions also
+end after `idle_timeout_s` without a chunk or `max_session_s` in total (checked on access, and
+swept on every create). The buffer keeps only what an open segment can still need (at most
+`max_segment_ms` plus padding). Frames and landmarks of sessions are never written to disk;
+`ASL_LANDMARK_STORE` does not apply. Chunk timings go to the server timings log with
+`status: "stream"`; `POST /v1/telemetry/latency` accepts `mode` and `segment_id`.
+
+**Segmenter** (`configs/segmenter.yaml`, all durations in ms of `t_ms`, so 14 fps glasses and
+30 fps ASL Citizen use the same values): per frame, hands present (either hand) and hand speed =
+mean displacement of the detected hand landmarks' x,y since the previous frame / shoulder width /
+time step (shoulder widths per second), smoothed by an EMA (`smoothing_ms`). rest -> signing after
+`start_ms` of motion above `motion_threshold` (segment starts `pre_pad_ms` earlier); short pauses
+and brief hand loss continue the sign; it ends after `end_still_ms` of still hands or
+`lost_tolerance_ms` without hands (plus `post_pad_ms`); segments shorter than `min_segment_ms`
+are dropped, longer ones are cut at `max_segment_ms`. The values were tuned on the val split:
+
+```bash
+# Grid search on VAL only, write configs/segmenter.yaml, then report val and test once
+uv run python -m asl_ml.segment_eval --model-dir $ASL_ARTIFACTS_ROOT/models/transformer-hpl-v1 --tune --write-config
+# Another model with the committed config
+uv run python -m asl_ml.segment_eval --model-dir $ASL_ARTIFACTS_ROOT/models/transformer-hpl-vidaug-v1
+```
+
+It joins 2-4 clean ASL Citizen clips of one signer into continuous sequences, scores segments
+against each clip's hand span (IoU >= 0.5, one-to-one) and the gloss sequence (edit distance /
+signs) against oracle segmentations, and writes `<artifacts>/eval/<model_id>/segment.md`. Results:
+`../docs/results/fr12/`.
 
 ## Latency report (PRD §10.1, O3)
 

@@ -13,6 +13,7 @@ ErrorCode = Literal[
     "payload_too_large",
     "model_not_loaded",
     "not_implemented",
+    "session_not_found",
     "internal",
 ]
 
@@ -123,7 +124,57 @@ class LatencyReport(BaseModel):
     frame_count: int | None = Field(default=None, ge=0)
     payload_bytes: int | None = Field(default=None, ge=0)
     network: Literal["wifi", "hotspot", "tunnel", "unknown"] | None = None
+    # Contract default is "push"; None (omitted) means push and keeps old log lines unchanged.
+    mode: Literal["push", "stream"] | None = None
+    segment_id: str | None = None
 
 
 class SentenceRequest(BaseModel):
     glosses: list[str] = Field(min_length=1, max_length=20)
+
+
+class StreamSessionRequest(BaseModel):
+    client_session_id: str | None = None
+    source: FrameSource
+    fps: Fps
+    top_k: TopK = 3
+
+
+class StreamSession(BaseModel):
+    session_id: str
+    client_session_id: str | None = None
+    model_id: str
+    idle_timeout_s: int = Field(ge=1)
+    max_session_s: int = Field(ge=1)
+    max_chunk_frames: int = Field(ge=1)
+    recommended_chunk_ms: int = Field(ge=1)
+
+
+class StreamChunkMeta(BaseModel):
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+    fps: Fps
+    frame_timestamps_ms: list[Annotated[int, Field(ge=0)]]
+    source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
+
+
+class Segment(BaseModel):
+    segment_id: str
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    status: Literal["recognized", "low_confidence"]
+    predictions: list[Prediction] = Field(max_length=10)
+    speak_text: str
+    hands_detected_ratio: float | None = Field(default=None, ge=0, le=1)
+
+
+class StreamChunkResult(BaseModel):
+    session_id: str
+    request_id: str
+    client_request_id: str | None = None
+    seq: int | None = Field(default=None, ge=0)
+    segments: list[Segment]
+    signing: bool
+    hands_in_view: bool | None = None
+    model_id: str
+    timings: StageTimings
