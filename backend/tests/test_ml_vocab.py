@@ -138,3 +138,20 @@ def test_help_is_ascii_safe_on_cp1252_console():
     )
     assert r.returncode == 0, r.stderr.decode(errors="replace")
     assert b"--manual-matches" in r.stdout
+
+
+def test_full_vocab_keeps_variants_and_reuses_english():
+    from collections import Counter
+
+    from asl_ml.vocab import build_full_vocab
+
+    counts = Counter({"SAIL1": 3, "SAIL2": 2, "THANKYOU": 5, "TOY 3": 1})
+    known = [{"english": "thank you", "asl_citizen_glosses": ["THANKYOU"]}]
+    entries = build_full_vocab(counts, known)
+    assert [e["id"] for e in entries] == [0, 1, 2, 3]
+    assert {e["gloss"]: e["english"] for e in entries} == {
+        "SAIL1": "sail",
+        "SAIL2": "sail",
+        "THANKYOU": "thank you",
+        "TOY 3": "toy",
+    }

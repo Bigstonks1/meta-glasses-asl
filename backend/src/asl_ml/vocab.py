@@ -19,6 +19,7 @@ import argparse
 import csv
 import json
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -55,7 +56,8 @@ def base_gloss(asl_citizen_gloss: str) -> str:
 def english_for(kaggle_sign: str | None, gloss: str) -> str:
     if kaggle_sign is not None:
         return ENGLISH_OVERRIDES.get(kaggle_sign, kaggle_sign.replace("_", " ").lower())
-    return re.sub(r"\d+$", "", gloss).replace("_", " ").replace("-", " ").lower() or gloss.lower()
+    name = re.sub(r"\d+$", "", gloss).replace("_", " ").replace("-", " ").strip().lower()
+    return name or gloss.lower()
 
 
 def build_vocab(
@@ -141,6 +143,23 @@ def build_vocab(
     return [{"id": i, **e} for i, e in enumerate(entries)], review
 
 
+def build_full_vocab(asl_citizen_counts: Counter, known: list[dict] | None = None) -> list[dict]:
+    """Every ASL Citizen gloss as its own class (the dataset's 2,731-way protocol; variants such
+    as SAIL1/SAIL2 stay separate signs). English comes from `known` entries (e.g. vocab_250,
+    with its Kaggle-based names) when the gloss is there, else from the gloss itself."""
+    english = {g: e["english"] for e in known or [] for g in e.get("asl_citizen_glosses", [])}
+    entries = [
+        {
+            "gloss": g,
+            "english": english.get(g) or english_for(None, g),
+            "source": "asl_citizen",
+            "asl_citizen_glosses": [g],
+        }
+        for g in sorted(asl_citizen_counts)
+    ]
+    return [{"id": i, **e} for i, e in enumerate(entries)]
+
+
 def main(argv=None) -> None:
     root = data_root()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
@@ -168,7 +187,32 @@ def main(argv=None) -> None:
     p.add_argument(
         "--review-csv", type=Path, default=None, help="default: <out>_review.csv next to --out"
     )
+    p.add_argument(
+        "--all",
+        action="store_true",
+        help="every ASL Citizen gloss (default --out configs/vocab_full.json); English names "
+        "reuse configs/vocab_250.json where it has the gloss",
+    )
     a = p.parse_args(argv)
+
+    if a.all:
+        configs = Path(__file__).resolve().parents[2] / "configs"
+        out = a.out if "--out" in (argv or sys.argv) else configs / "vocab_full.json"
+        counts = Counter()
+        for f in sorted(a.splits_dir.glob("*.csv")):
+            counts.update(c.gloss for c in read_split(f))
+        if not counts:
+            raise SystemExit(f"no split CSVs in {a.splits_dir}")
+        known_path = configs / "vocab_250.json"
+        known = json.loads(known_path.read_text(encoding="utf-8"))["glosses"]
+        entries = build_full_vocab(counts, known)
+        doc = {
+            "description": "All ASL Citizen glosses, one class each, built by asl_ml.vocab --all",
+            "glosses": entries,
+        }
+        out.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"wrote {out}: {len(entries)} glosses")
+        return
 
     kaggle_signs = list(json.loads(a.kaggle_map.read_text(encoding="utf-8")))
     kaggle_counts = Counter()
