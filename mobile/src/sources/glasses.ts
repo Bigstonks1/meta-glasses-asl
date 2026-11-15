@@ -9,11 +9,12 @@ import type { Capture, FrameSource } from './types';
  * via requireOptionalNativeModule, so this file bundles and fails with a clear
  * message when the package isn't installed (the Android, web and Jest builds).
  *
- * The wrapper never hands stream frames to JS: `onVideoFrame` carries only
- * { timestamp, width, height }; the pixels go straight to its native view. What
- * JS can get is one JPEG file per `capturePhoto()` (`onPhotoCaptured`), so a
- * window is a loop of photo captures from the live stream. The rate on real
- * glasses is unknown until the spike (docs/glasses-spike.md); t_ms and fps are
+ * The stock wrapper never hands stream frames to JS: `onVideoFrame` carries only
+ * { timestamp, width, height }. Our patch (patches/, applied by postinstall)
+ * adds `setFrameExport(true)`, after which each stream frame (<= 15 fps) arrives
+ * as a <= 640 px temp JPEG in `onVideoFrame.filePath`; that is what a window
+ * collects. Builds without the patch fall back to a loop of `capturePhoto()`
+ * calls, which managed only ~1 photo/s on HSTN in the spike. t_ms and fps are
  * measured, as for the phone camera.
  *
  * The device session stays open between windows. The camera (and the glasses'
@@ -23,7 +24,15 @@ import type { Capture, FrameSource } from './types';
 
 type Sub = { remove(): void };
 type Photo = { filePath: string; width?: number; height?: number };
-type Device = { identifier: string; name: string; linkState: string; deviceType: string };
+type Device = {
+  identifier: string;
+  name: string;
+  linkState: string;
+  deviceType: string;
+  compatibility?: string;
+  hingeState?: string;
+  donState?: string;
+};
 
 /** The subset of the EMWDAT native module we use (names from its src/EMWDATModule.ts). */
 export type DatNative = {
@@ -35,20 +44,30 @@ export type DatNative = {
   getDevices(): Promise<Device[]>;
   createSession(deviceId?: string): Promise<string>;
   startSession(sessionId: string): Promise<void>;
+  stopSession(sessionId: string): Promise<void>;
   addCameraToSession(
     sessionId: string,
     config: { resolution: 'low' | 'medium' | 'high'; frameRate: number },
   ): Promise<void>;
   removeCameraFromSession(sessionId: string): Promise<void>;
   capturePhoto(format: 'jpeg'): Promise<unknown>;
+  /** Only in builds with patches/@chrisgocode+expo-meta-wearables-dat+2.2.0.patch. */
+  setFrameExport?(enabled: boolean): Promise<void>;
   addListener(event: 'onPhotoCaptured', fn: (p: Photo) => void): Sub;
+  addListener(
+    event: 'onVideoFrame',
+    fn: (p: { timestamp: number; width: number; height: number; filePath?: string }) => void,
+  ): Sub;
   addListener(event: 'onStreamStateChange', fn: (p: { sessionId: string; state: string }) => void): Sub;
   addListener(event: 'onStreamError', fn: (p: { type: string }) => void): Sub;
+  addListener(event: 'onDeviceSessionStateChange', fn: (p: { sessionId: string; state: string }) => void): Sub;
 };
 
 export const NOT_IN_BUILD = 'The glasses camera is not part of this build. Switch to the phone camera in Settings.';
 
 const STREAM_START_TIMEOUT_MS = 10_000;
+const SESSION_START_TIMEOUT_MS = 10_000;
+const FIRST_FRAME_TIMEOUT_MS = 5_000;
 const PHOTO_TIMEOUT_MS = 3_000;
 
 const STREAM_ERRORS: Record<string, string> = {
@@ -58,6 +77,7 @@ const STREAM_ERRORS: Record<string, string> = {
   hingesClosed: 'The glasses are folded. Unfold them to use the camera.',
   thermalCritical: 'The glasses are too hot to stream. Let them cool down.',
   timeout: 'The glasses camera did not respond in time.',
+  videoStreamingError: 'The glasses video stream dropped. Tap Listen again.',
 };
 
 export function getDat(): DatNative | null {
@@ -80,9 +100,10 @@ export async function glassesStatus(dat: DatNative | null = getDat()): Promise<G
       return { ready: false, text: 'Connected, but the glasses camera is not allowed yet. Tap Connect glasses.' };
     }
     const device = (await dat.getDevices()).find((d) => d.linkState === 'connected');
-    return device
-      ? { ready: true, text: `Ready: ${device.name}.` }
-      : { ready: false, text: 'Registered, but no glasses are connected right now.' };
+    if (!device) return { ready: false, text: 'Registered, but no glasses are connected right now.' };
+    // Spike diagnostics: the SDK only opens sessions on `compatible` devices.
+    const detail = [device.compatibility, device.hingeState, device.donState].filter(Boolean).join(', ');
+    return { ready: true, text: `Ready: ${device.name}${detail ? ` (${detail})` : ''}.` };
   } catch (e) {
     return { ready: false, text: message(e) };
   }
@@ -130,6 +151,26 @@ function nextEvent<T>(
 }
 
 let session: Promise<string> | null = null;
+let sessionIdOf = '';
+
+/** After a stream error the device session can be left unusable: stop it so the next window opens a fresh one. */
+/**
+ * The SDK's hingesClosed error only fires on a live stream. Folded glasses usually
+ * fail earlier (no session, or a timeout), so read the hinge from the device list.
+ */
+async function foldedMessage(d: DatNative): Promise<string | null> {
+  try {
+    const devices = await d.getDevices();
+    return devices.some((x) => /closed/i.test(x.hingeState ?? '')) ? STREAM_ERRORS.hingesClosed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function dropSession(d: DatNative, id: string) {
+  session = null;
+  if (id) await d.stopSession(id).catch(() => {});
+}
 
 type Shot = { uri: string; at: number; small: Promise<string> };
 
@@ -146,6 +187,52 @@ export function createGlassesSource(
   let failed: Promise<never> = new Promise<never>(() => {});
   let sessionId = '';
 
+  let endWindow: () => void = () => {};
+  let frameSub: Sub | null = null;
+
+  type Exporter = DatNative & Required<Pick<DatNative, 'setFrameExport'>>;
+
+  /**
+   * Stream frames (patched wrapper): turns export on and resolves at the first
+   * frame. `streaming` arrives well before frames flow (~1.4 s on HSTN), so the
+   * window must open here, not at `streaming`, or it loses half its length.
+   */
+  async function openExport(d: Exporter): Promise<void> {
+    frameSub = d.addListener('onVideoFrame', (f) => {
+      if (!running || !f.filePath) return;
+      const uri = f.filePath.startsWith('file://') ? f.filePath : `file://${f.filePath}`;
+      shots.push({ uri, at: now(), small: Promise.resolve(uri) }); // already <= 640 px, q0.7
+    });
+    const first = nextEvent<{ filePath?: string }>(
+      (fn) => d.addListener('onVideoFrame', fn),
+      failed,
+      FIRST_FRAME_TIMEOUT_MS,
+      'The glasses camera started but sent no frames.',
+      (f) => !!f.filePath,
+    );
+    first.catch(() => {}); // awaited below
+    await d.setFrameExport(true);
+    await first;
+  }
+
+  async function closeExport(d: DatNative) {
+    await d.setFrameExport?.(false).catch(() => {});
+    frameSub?.remove();
+    frameSub = null;
+  }
+
+  /** Collects exported frames until stop() or a stream error. */
+  async function collect(d: Exporter): Promise<Shot[]> {
+    const ended = new Promise<void>((r) => (endWindow = r));
+    try {
+      await Promise.race([ended, failed]);
+    } finally {
+      await closeExport(d);
+    }
+    return shots;
+  }
+
+  /** Fallback for builds without the patch: one capturePhoto round trip per frame (~1 fps on HSTN). */
   async function grab(d: DatNative): Promise<Shot[]> {
     while (running && !streamError) {
       const photo = nextEvent<Photo>(
@@ -171,6 +258,9 @@ export function createGlassesSource(
     async start() {
       if (!dat) throw new Error(NOT_IN_BUILD);
       const d = dat;
+      const folded = await foldedMessage(d);
+      if (folded) throw new Error(folded);
+      const exporter = d.setFrameExport ? (d as Exporter) : null;
       streamError = null;
       shots = [];
       failed = new Promise<never>((_, reject) => {
@@ -183,8 +273,30 @@ export function createGlassesSource(
       try {
         session ??= (async () => {
           await d.configure();
-          const id = await d.createSession();
+          // Name the connected glasses: the SDK's auto selector reported
+          // "no eligible device" on HSTN while getDevices() listed them as connected.
+          const device = (await d.getDevices()).find((x) => x.linkState === 'connected');
+          const id = await d.createSession(device?.identifier);
+          // startSession() returns before the session is up; adding the camera
+          // earlier fails with "camera capability unavailable for session".
+          const started = nextEvent<{ sessionId: string; state: string }>(
+            (fn) => d.addListener('onDeviceSessionStateChange', fn),
+            failed,
+            SESSION_START_TIMEOUT_MS,
+            'The glasses session did not start. Check the glasses are on and connected.',
+            (s) => s.sessionId === id && s.state === 'started',
+          );
+          started.catch(() => {}); // awaited below
           await d.startSession(id);
+          await started;
+          // If the glasses end the session themselves, open a new one next window.
+          const ended = d.addListener('onDeviceSessionStateChange', (s) => {
+            if (s.sessionId === id && s.state === 'stopped') {
+              ended.remove();
+              if (sessionIdOf === id) session = null;
+            }
+          });
+          sessionIdOf = id;
           return id;
         })().catch((e: unknown) => {
           session = null; // let the next window retry
@@ -201,25 +313,34 @@ export function createGlassesSource(
         streaming.catch(() => {}); // awaited below; may reject while addCameraToSession is pending
         await d.addCameraToSession(sessionId, { resolution: 'low', frameRate: 15 });
         await streaming;
+        running = true;
+        if (exporter) await openExport(exporter);
       } catch (e) {
+        running = false;
+        await closeExport(d);
+        deleteFiles(shots.map((s) => s.uri));
         errorSub?.remove();
         await d.removeCameraFromSession(sessionId).catch(() => {});
-        throw new Error(streamError ?? (e instanceof Error ? e.message : String(e)));
+        await dropSession(d, sessionId);
+        throw new Error(streamError ?? (await foldedMessage(d)) ?? (e instanceof Error ? e.message : String(e)));
       }
-      running = true;
-      loop = grab(d);
+      loop = exporter ? collect(exporter) : grab(d);
       loop.catch(() => {}); // surfaced by stop()
     },
     async stop(): Promise<Capture> {
       running = false;
+      endWindow();
+      let failedWindow = false;
       try {
         await loop;
       } catch (e) {
+        failedWindow = true;
         deleteFiles(shots.map((s) => s.uri));
         throw e;
       } finally {
         errorSub?.remove();
         await dat?.removeCameraFromSession(sessionId).catch(() => {});
+        if (failedWindow && dat) await dropSession(dat, sessionId);
       }
       const t0 = shots[0]?.at ?? 0;
       const smalls = await Promise.all(shots.map((s) => s.small));

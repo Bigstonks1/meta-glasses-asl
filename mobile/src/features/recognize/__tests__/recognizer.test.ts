@@ -21,6 +21,7 @@ function controllableRun() {
   let release: (() => void) | undefined;
   const reasons: StopReason[] = [];
   const run = jest.fn<ReturnType<RunFn>, Parameters<RunFn>>(async (stopRequested, hooks) => {
+    hooks.onWindowOpen(); // the source started at once
     const reason = await stopRequested;
     reasons.push(reason);
     if (reason === 'cancel') throw new CancelledError();
@@ -42,11 +43,13 @@ function setup() {
 
 describe('createRecognizer', () => {
   it('opens a window, closes it on the second tap, and settles once', async () => {
-    const { rec, last } = setup();
+    const { rec, states, last } = setup();
     const { run, reasons, release } = controllableRun();
     const onSettled = jest.fn();
 
     rec.toggle(run, onSettled);
+    // No countdown while the camera starts; it begins when the source reports it is capturing.
+    expect(states.slice(0, 2)).toEqual([{ phase: 'capturing' }, { phase: 'capturing', startedAt: 1000 }]);
     expect(last()).toEqual({ phase: 'capturing', startedAt: 1000 });
     rec.toggle(run, onSettled); // Finish now
     await flush();

@@ -1,0 +1,87 @@
+diff --git a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift
+index fea9e8e..4329ff6 100644
+--- a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift
++++ b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/CameraSessionManager.swift
+@@ -277,11 +277,60 @@ public final class CameraSessionManager {
+         frameCallback?(image)
+ 
+         // Emit metadata to JS
+-        emitEvent("onVideoFrame", [
++        var payload: [String: Any] = [
+             "timestamp": Int(Date().timeIntervalSince1970 * 1000),
+             "width": Int(image.size.width),
+             "height": Int(image.size.height)
+-        ])
++        ]
++        // GlassSign patch: optionally hand the frame itself to JS as a small temp JPEG.
++        if frameExportEnabled, let path = exportFrame(image) {
++            payload["filePath"] = path
++        }
++        emitEvent("onVideoFrame", payload)
++    }
++
++    // MARK: - Frame export (GlassSign patch)
++
++    /// When on, each decoded stream frame (at most `frameExportMaxFps` per second) is scaled to
++    /// <= 640 px on its long side, written to the temp dir as JPEG q0.7, and its path added to
++    /// `onVideoFrame`. The JS side deletes the files after use.
++    public var frameExportEnabled = false
++    // 30, not 15: at a 15 fps cap, frames arriving a few ms early were dropped. The stream rate
++    // (frameRate, 15 today) is the real limit; this only bounds the encode work if it rises.
++    private let frameExportMaxFps = 30.0
++    private let frameExportMaxSide: CGFloat = 640
++    private var lastFrameExport: TimeInterval = 0
++    private var frameExportCount = 0
++
++    private func exportFrame(_ image: UIImage) -> String? {
++        let now = Date().timeIntervalSince1970
++        guard now - lastFrameExport >= 1.0 / frameExportMaxFps else { return nil }
++        lastFrameExport = now
++
++        let pixelW = image.size.width * image.scale
++        let pixelH = image.size.height * image.scale
++        let longSide = max(pixelW, pixelH)
++        guard longSide > 0 else { return nil }
++        let k = min(1, frameExportMaxSide / longSide)
++        let target = CGSize(width: (pixelW * k).rounded(), height: (pixelH * k).rounded())
++
++        let format = UIGraphicsImageRendererFormat.default()
++        format.scale = 1
++        let scaled = UIGraphicsImageRenderer(size: target, format: format).image { _ in
++            image.draw(in: CGRect(origin: .zero, size: target))
++        }
++        guard let data = scaled.jpegData(compressionQuality: 0.7) else { return nil }
++
++        frameExportCount += 1
++        let url = FileManager.default.temporaryDirectory
++            .appendingPathComponent("emwdat_frame_\(Int(now * 1000))_\(frameExportCount).jpg")
++        do {
++            try data.write(to: url)
++            return url.path
++        } catch {
++            logger.error("Camera", "Failed to export frame", error: error)
++            return nil
++        }
+     }
+ 
+     private func handleError(sessionId: String, error: StreamError) {
+diff --git a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDATModule.swift b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDATModule.swift
+index 63a17a5..8058c6e 100644
+--- a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDATModule.swift
++++ b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDATModule.swift
+@@ -358,6 +358,15 @@ public class EMWDATModule: Module {
+             }
+         }
+ 
++        // MARK: - Frame export (GlassSign patch)
++
++        AsyncFunction("setFrameExport") { (enabled: Bool, promise: Promise) in
++            Task { @MainActor in
++                CameraSessionManager.shared.frameExportEnabled = enabled
++                promise.resolve(nil)
++            }
++        }
++
+         // MARK: - Mock Device Kit (DEBUG only)
+ 
+         #if DEBUG

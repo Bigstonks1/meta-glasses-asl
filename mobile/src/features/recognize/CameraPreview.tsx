@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { type RefObject, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { color, font, size, space, touch } from '../../ui/tokens';
 
@@ -55,6 +55,9 @@ export function CameraPreview({ cameraRef }: { cameraRef: RefObject<CameraView |
       style={styles.box}
       facing="back"
       animateShutter={false}
+      // iOS defaults to full-resolution photos (~12 MP), too slow for 8 stills in a
+      // 2.5 s window. VGA matches the 640 px we downsize to anyway.
+      pictureSize={Platform.OS === 'ios' ? '640x480' : undefined}
       onCameraReady={() => {
         cameraRef.current = local.current;
       }}

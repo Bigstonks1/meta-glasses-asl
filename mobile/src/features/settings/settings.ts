@@ -13,7 +13,12 @@ export type Settings = {
   mockSet: MockSet;
   /** How the phone reaches the server; labels latency telemetry (set on the Trials screen). */
   network: NonNullable<LatencyReport['network']>;
+  /** Longest capture window in ms (FR2 default 2.5 s; a tap ends it early). */
+  windowMs: number;
 };
+
+/** Capture window choices in Settings. 2.5 s is the FR2 default; 5.5 s is for slower signers and the glasses spike. */
+export const WINDOW_CHOICES_MS = [2500, 5500] as const;
 
 // Default points at the Prism mock (`npm run mock:api`, port 4010). The Android
 // emulator reaches the host machine at 10.0.2.2. On a real phone, set the laptop's
@@ -24,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   source: 'mock',
   mockSet: 'hands',
   network: 'unknown',
+  windowMs: WINDOW_CHOICES_MS[0],
 };
 
 const KEY = 'glasssign.settings.v1';

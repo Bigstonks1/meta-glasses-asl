@@ -6,7 +6,7 @@ import type { MockSet } from '../../sources/mock';
 import { type FrameSourceKind, SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { GlassesConnect } from './GlassesConnect';
-import { type Settings, normalizeServerUrl, validateServerUrl } from './settings';
+import { type Settings, WINDOW_CHOICES_MS, normalizeServerUrl, validateServerUrl } from './settings';
 import { type ConnectionCheck, testConnection } from './testConnection';
 
 const SOURCE_HINT: Record<FrameSourceKind, string> = {
@@ -33,13 +33,14 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
     AVAILABLE_SOURCES.includes(initial.source) ? initial.source : AVAILABLE_SOURCES[0],
   );
   const [mockSet, setMockSet] = useState<MockSet>(initial.mockSet);
+  const [windowMs, setWindowMs] = useState(initial.windowMs);
   const [error, setError] = useState<string | null>(null);
   const [check, setCheck] = useState<ConnectionCheck | 'checking' | null>(null);
 
   const save = () => {
     const problem = validateServerUrl(serverUrl);
     setError(problem);
-    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet });
+    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet, windowMs });
   };
 
   const runCheck = () => {
@@ -152,6 +153,27 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
         })}
       </View>
 
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="window-label">
+          Capture window
+        </Text>
+        <View style={styles.pillRow} accessibilityRole="radiogroup" accessibilityLabelledBy="window-label">
+          {WINDOW_CHOICES_MS.map((ms) => (
+            <Pressable
+              key={ms}
+              testID={`window-${ms}`}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: ms === windowMs }}
+              onPress={() => setWindowMs(ms)}
+              style={[styles.pill, ms === windowMs && styles.pillSelected]}
+            >
+              <Text style={[styles.pillText, ms === windowMs && styles.pillTextSelected]}>{(ms / 1000).toFixed(1)} s</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.hint}>The longest the camera stays on per sign. Tap Finish now to end sooner.</Text>
+      </View>
+
       <View style={styles.actions}>
         <Pressable testID="save-settings" accessibilityRole="button" onPress={save} style={styles.primary}>
           <Text style={styles.primaryText}>Save</Text>
@@ -209,6 +231,7 @@ const styles = StyleSheet.create({
   optionText: { flex: 1, gap: 2 },
   optionTitle: { fontFamily: font.display, fontSize: size.lead + 2, color: color.ink },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s, paddingVertical: space.m, paddingLeft: 24 + space.m },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
   pill: {
     minHeight: touch.min,
     paddingHorizontal: space.m,

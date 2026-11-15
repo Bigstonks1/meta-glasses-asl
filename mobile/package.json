@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@chrisgocode/expo-meta-wearables-dat": "2.2.0",
     "@expo/metro-runtime": "~58.0.17",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.0.23",
     "expo-asset": "~58.0.20",
+    "expo-build-properties": "~58.0.12",
     "expo-camera": "~58.0.14",
     "expo-dev-client": "~58.0.18",
     "expo-file-system": "~58.0.13",
@@ -30,6 +32,7 @@
     "jest": "^30.5.2",
     "jest-expo": "~58.0.0",
     "js-yaml": "^4.3.2",
+    "patch-package": "8.0.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -44,7 +47,8 @@
     "real:api": "node scripts/real-api.mjs 8001",
     "gen:api": "npx --yes openapi-typescript@7.13.0 ../contracts/openapi.yaml -o src/api/schema.d.ts",
     "mock:api": "node scripts/mock-api.mjs 4010",
-    "make:mock-frames": "python scripts/make_mock_frames.py"
+    "make:mock-frames": "python scripts/make_mock_frames.py",
+    "postinstall": "patch-package"
   },
   "private": true,
   "jest": {
