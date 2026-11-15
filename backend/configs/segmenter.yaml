@@ -1,0 +1,13 @@
+# Rule-based segmenter (asl_ml.segment) for FR12 stream sessions. Durations in ms of t_ms;
+# motion_threshold in shoulder widths per second (smoothed hand speed).
+# Untuned starting values from Hand Wave (~30 fps): stillness 18 frames (600 ms), hands-lost
+# tolerance 9 frames (300 ms), min segment 18 frames (600 ms).
+motion_threshold: 0.4
+smoothing_ms: 60
+start_ms: 100
+pre_pad_ms: 100
+post_pad_ms: 100
+end_still_ms: 600
+lost_tolerance_ms: 300
+min_segment_ms: 600
+max_segment_ms: 4000
