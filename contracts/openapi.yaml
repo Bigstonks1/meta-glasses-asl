@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: GlassSign Recognition API
-  version: 1.1.1
+  version: 1.2.0
   summary: Contract between the mobile app (Expo/React Native) and the laptop inference server (FastAPI).
   description: |
     This file is the **single source of truth** for the mobile app ↔ server interface.
@@ -36,6 +36,12 @@ tags:
     description: Isolated sign recognition
   - name: telemetry
     description: Client-side latency reporting for the evaluation
+  - name: stream
+    description: |
+      [Stretch, FR12] Always-on listening with automatic sign segmentation. The wearer turns it on
+      (create a session), the app uploads short overlapping chunks of frames, and the server returns
+      each sign as soon as its segment is finished. Landmarks live only in a per-session in-memory
+      buffer that is dropped on DELETE or after the idle timeout; frames are never stored.
   - name: stretch
     description: Stretch-goal endpoints (may return 501)
 
@@ -53,7 +59,7 @@ paths:
               schema: { $ref: "#/components/schemas/Health" }
               examples:
                 ok:
-                  value: { status: ok, model_loaded: true, api_version: "1.1.1" }
+                  value: { status: ok, model_loaded: true, api_version: "1.2.0" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /v1/model:
@@ -265,6 +271,82 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "501": { $ref: "#/components/responses/NotImplemented" }
 
+  /v1/sessions:
+    post:
+      tags: [stream, stretch]
+      operationId: createStreamSession
+      summary: "[Stretch] Start an always-on listening session"
+      x-stretch: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamSessionRequest" }
+      responses:
+        "201":
+          description: Session created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamSession" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/ModelNotLoaded" }
+
+  /v1/sessions/{session_id}/frames:
+    post:
+      tags: [stream, stretch]
+      operationId: postStreamChunk
+      summary: "[Stretch] Upload the next chunk of frames; returns any signs finished so far"
+      description: |
+        Chunks are sent in order (`seq` 0, 1, 2, ...). Consecutive chunks may overlap in time; the
+        server de-duplicates by `t_ms` (milliseconds since the session's first frame). A sign that
+        spans chunks is reported once, in the response to the chunk where its segment ends.
+        A repeated `seq` is answered idempotently with no new segments; a gap in `seq` is accepted.
+      x-stretch: true
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/StreamChunkRequest" }
+            encoding:
+              frames:
+                contentType: image/jpeg
+              meta:
+                contentType: application/json
+      responses:
+        "200":
+          description: Chunk accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamChunkResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/SessionNotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/ModelNotLoaded" }
+
+  /v1/sessions/{session_id}:
+    delete:
+      tags: [stream, stretch]
+      operationId: endStreamSession
+      summary: "[Stretch] Stop listening; finalizes any sign in progress and drops the buffer"
+      x-stretch: true
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: Session ended. `segments` holds a final sign that was still in progress, if any
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamChunkResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/SessionNotFound" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+
 components:
   securitySchemes:
     apiKey:
@@ -272,6 +354,13 @@ components:
       in: header
       name: X-API-Key
       description: Optional. Only enforced when the server sets `ASL_API_KEY` (e.g., when exposed through a tunnel).
+
+  parameters:
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: string }
 
   responses:
     BadRequest:
@@ -299,6 +388,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    SessionNotFound:
+      description: Unknown session, or it ended or timed out
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
 
   schemas:
     Error:
@@ -307,7 +401,7 @@ components:
       properties:
         code:
           type: string
-          enum: [bad_request, unauthorized, payload_too_large, model_not_loaded, not_implemented, internal]
+          enum: [bad_request, unauthorized, payload_too_large, model_not_loaded, not_implemented, session_not_found, internal]
         message:
           type: string
         request_id:
@@ -324,7 +418,7 @@ components:
           type: boolean
         api_version:
           type: string
-          examples: ["1.1.1"]
+          examples: ["1.2.0"]
 
     ModelInfo:
       type: object
@@ -597,6 +691,14 @@ components:
         network:
           type: string
           enum: [wifi, hotspot, tunnel, unknown]
+        mode:
+          type: string
+          enum: [push, stream]
+          default: push
+          description: "`stream` = always-on session (FR12). Then `request_id` is the chunk's, and `capture_end_ms_epoch` is the segment end on the client clock"
+        segment_id:
+          type: string
+          description: Stream mode only. The `segment_id` that was spoken
 
     SentenceRequest:
       type: object
@@ -618,3 +720,132 @@ components:
           examples: ["I want coffee."]
         model:
           type: string
+
+    StreamSessionRequest:
+      type: object
+      required: [source, fps]
+      properties:
+        client_session_id:
+          type: string
+          description: Optional client id, echoed back
+        source: { $ref: "#/components/schemas/FrameSource" }
+        fps:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 60
+          description: Nominal upload frame rate
+        top_k:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+
+    StreamSession:
+      type: object
+      required: [session_id, model_id, idle_timeout_s, max_session_s, max_chunk_frames, recommended_chunk_ms]
+      properties:
+        session_id: { type: string }
+        client_session_id: { type: string }
+        model_id: { type: string }
+        idle_timeout_s:
+          type: integer
+          minimum: 1
+          description: The session is dropped if no chunk arrives for this long
+          examples: [10]
+        max_session_s:
+          type: integer
+          minimum: 1
+          description: Hard cap on session length (the app also turns listening off on its own timeout)
+          examples: [120]
+        max_chunk_frames:
+          type: integer
+          minimum: 1
+          examples: [45]
+        recommended_chunk_ms:
+          type: integer
+          minimum: 1
+          description: Suggested chunk duration (chunks may overlap)
+          examples: [2000]
+
+    StreamChunkMeta:
+      type: object
+      required: [seq, fps, frame_timestamps_ms]
+      properties:
+        seq:
+          type: integer
+          minimum: 0
+        client_request_id: { type: string }
+        fps:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 60
+        frame_timestamps_ms:
+          type: array
+          description: Per-frame t_ms since the session's first frame (same length and order as `frames`)
+          items: { type: integer, minimum: 0 }
+        source_resolution:
+          type: array
+          items: { type: integer }
+          minItems: 2
+          maxItems: 2
+
+    StreamChunkRequest:
+      type: object
+      required: [meta, frames]
+      properties:
+        meta: { $ref: "#/components/schemas/StreamChunkMeta" }
+        frames:
+          type: array
+          minItems: 1
+          maxItems: 60
+          items:
+            type: string
+            contentMediaType: image/jpeg
+
+    Segment:
+      type: object
+      required: [segment_id, start_ms, end_ms, status, predictions, speak_text]
+      properties:
+        segment_id: { type: string }
+        start_ms:
+          type: integer
+          minimum: 0
+          description: t_ms of the segment's first frame (session clock)
+        end_ms:
+          type: integer
+          minimum: 0
+        status:
+          type: string
+          enum: [recognized, low_confidence]
+          description: Same meaning as RecognitionResult.status; segments without hands are never emitted
+        predictions:
+          type: array
+          items: { $ref: "#/components/schemas/Prediction" }
+          maxItems: 10
+        speak_text:
+          type: string
+          description: Exactly what the app should say for this sign (fallback phrase if low_confidence)
+        hands_detected_ratio:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    StreamChunkResult:
+      type: object
+      required: [session_id, request_id, segments, signing, model_id, timings]
+      properties:
+        session_id: { type: string }
+        request_id: { type: string }
+        client_request_id: { type: string }
+        seq: { type: integer, minimum: 0 }
+        segments:
+          type: array
+          description: Signs finished since the previous response, in time order (often empty)
+          items: { $ref: "#/components/schemas/Segment" }
+        signing:
+          type: boolean
+          description: True if a sign appears to be in progress at the end of this chunk (for a UI cue)
+        hands_in_view:
+          type: boolean
+        model_id: { type: string }
+        timings: { $ref: "#/components/schemas/StageTimings" }
