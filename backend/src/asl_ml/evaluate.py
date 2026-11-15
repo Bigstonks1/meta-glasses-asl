@@ -3,19 +3,22 @@
     uv run python -m asl_ml.evaluate --model-dir artifacts/models/<id> \\
         --condition clean=landmarks/asl_citizen/clean \\
         --condition crf36=landmarks/asl_citizen/crf36 \\
-        --condition glasses=landmarks/glasses,glasses/labels.csv \\
+        --condition glasses=glasses/store,glasses/store/labels.csv \
+        --condition glasses_aspect=glasses/store,glasses/store/labels.csv,aspect=4:3 \\
         --select-threshold 0.90 [--write-threshold]
     # E2: clean + every condition of configs/degradations.yaml that has landmarks
     uv run python -m asl_ml.evaluate --model-dir artifacts/models/<id> \\
         --condition clean=landmarks/asl_citizen/clean --degradations
 
-A condition is NAME=LANDMARKS_DIR[,SPLIT_CSV]; relative paths are under the data root and the
-split CSV defaults to asl_citizen/splits/test.csv (unseen test signers). --select-threshold P
-picks tau on the VAL split (clean landmarks, asl_citizen/splits/val.csv) as the lowest score
-threshold whose accepted predictions reach precision P, and reports its coverage there and on
-every condition. Each condition also gets its change vs the reference condition (default
-"clean"), in percentage points, computed on the clips both conditions have, with a 95% paired
-bootstrap CI. Writes <artifacts>/eval/<model_id>/results.{md,csv} (+ threshold.json).
+A condition is NAME=LANDMARKS_DIR[,SPLIT_CSV][,aspect=W:H]; relative paths are under the data root
+and the split CSV defaults to asl_citizen/splits/test.csv (unseen test signers). aspect=W:H applies
+asl_ml.preprocess.correct_aspect with that reference shape (what ASL_ASPECT_REF does in the server);
+its clips must record frame_size (the server's landmark store does). --select-threshold P picks tau
+on the VAL split (clean landmarks, asl_citizen/splits/val.csv) as the lowest score threshold whose
+accepted predictions reach precision P, and reports its coverage there and on every condition. Each
+condition also gets its change vs the reference condition (default "clean"), in percentage points,
+computed on the clips both conditions have, with a 95% paired bootstrap CI. Writes
+<artifacts>/eval/<model_id>/results.{md,csv} (+ threshold.json).
 It evaluates the exported TorchScript model with the same preprocessing the server uses.
 """
 
@@ -36,20 +39,33 @@ from asl_ml.data import (
     load_vocab,
     read_split,
 )
-from asl_ml.landmarks import load_npz
-from asl_ml.preprocess import CONFIGS_DIR, model_input
+from asl_ml.landmarks import Landmarks, load_frame_size, load_npz
+from asl_ml.preprocess import CONFIGS_DIR, correct_aspect, model_input, parse_aspect
 from asl_ml.train import pick_device
 
 N_BOOT = 1000
 DEGRADATIONS_CONFIG = CONFIGS_DIR / "degradations.yaml"
 
 
-def predict_probs(model, cfg: dict, paths: list[Path], device, batch_size: int = 64) -> np.ndarray:
+def load_clip(path: Path, aspect_ref: float | None = None) -> Landmarks:
+    lm = load_npz(path)[0]
+    if aspect_ref is None:
+        return lm
+    size = load_frame_size(path)
+    if size is None:
+        raise SystemExit(f"{path}: no frame_size recorded, so aspect= can't be applied")
+    return correct_aspect(lm, *size, aspect_ref)
+
+
+def predict_probs(
+    model, cfg: dict, paths: list[Path], device, batch_size: int = 64, aspect_ref=None
+) -> np.ndarray:
     if cfg.get("num_frames") is None:  # variable-length input: one clip at a time, unpadded
         batch_size = 1
     out = []
     for i in range(0, len(paths), batch_size):
-        x = np.stack([model_input(load_npz(p)[0], cfg) for p in paths[i : i + batch_size]])
+        batch = paths[i : i + batch_size]
+        x = np.stack([model_input(load_clip(p, aspect_ref), cfg) for p in batch])
         with torch.no_grad():
             logits = model(torch.from_numpy(x).to(device))
         out.append(torch.softmax(logits.float(), 1).cpu().numpy())
@@ -155,9 +171,9 @@ def main(argv=None) -> None:
     out = a.out or artifacts_root(a.artifacts_root) / "eval" / cfg["model_id"]
     out.mkdir(parents=True, exist_ok=True)
 
-    def run(lm_dir: Path, split_csv: Path):
+    def run(lm_dir: Path, split_csv: Path, aspect_ref: float | None = None):
         items, missing = build_items(read_split(split_csv), lm_dir, g2l)
-        probs = predict_probs(model, cfg, [it.path for it in items], device)
+        probs = predict_probs(model, cfg, [it.path for it in items], device, aspect_ref=aspect_ref)
         y = np.array([it.label for it in items], np.int64)
         return probs, y, missing, [it.path.stem for it in items]
 
@@ -189,9 +205,14 @@ def main(argv=None) -> None:
     rows = []
     for spec in a.condition:
         name, _, rest = spec.partition("=")
-        lm_dir, _, split_csv = rest.partition(",")
+        fields = rest.split(",")
+        opts = [f for f in fields[1:] if f.startswith("aspect=")]
+        lm_dir, split_csv = fields[0], next((f for f in fields[1:] if f not in opts), "")
+        aspect = parse_aspect(opts[0].removeprefix("aspect=")) if opts else None
         probs, y, missing, stems = run(
-            resolve(lm_dir, root), resolve(split_csv or "asl_citizen/splits/test.csv", root)
+            resolve(lm_dir, root),
+            resolve(split_csv or "asl_citizen/splits/test.csv", root),
+            aspect,
         )
         c1, c5 = topk_correct(probs, y, 1), topk_correct(probs, y, 5)
         accepted = probs.max(1) >= tau if len(y) else np.zeros(0, bool)
