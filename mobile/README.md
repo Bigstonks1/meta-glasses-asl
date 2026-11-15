@@ -21,7 +21,7 @@ docs/           glasses-spike.md: glasses setup, spike results and measurements
 | `npm run lint` | ESLint + `tsc --noEmit` |
 | `npm test` | Jest unit tests |
 | `npm run gen:api` | Regenerate `src/api/schema.d.ts` from `../contracts/openapi.yaml` |
-| `npm run mock:api` | Prism mock on :4010 (see `scripts/mock-api.mjs` for the one multipart relaxation) |
+| `npm run mock:api` | Prism mock on :4010 (see `scripts/mock-api.mjs` for the two multipart relaxations) |
 | `npm run web` | Expo web build (mock source only) |
 | `npm run test:e2e` | Playwright; starts the mock API (:4010) and Expo web (:8091) itself |
 | `npm run test:e2e:real` | Playwright against the real FastAPI server from `../backend` (needs `uv`); starts :8001-8003 and Expo web itself. See `playwright.real.config.ts` |
@@ -79,6 +79,18 @@ batch has its own `session_id`, so its rows can be pulled from the server's tele
 log. Share CSV opens the system share sheet (React Native `Share`, no native
 dependency); where that isn't available the CSV is shown to copy. The batch lives in
 memory until "New session" or an app restart; the server log is the durable record.
+
+## Always listening (FR12)
+
+The "Always listening" switch on the Recognize screen is off on every launch (never stored).
+While on, the source streams continuously (`FrameSource.startStream`), and
+`src/features/stream/streamController.ts` sends the frames gathered every
+`recommended_chunk_ms` as one chunk to a server session, speaks each returned segment in
+order (queued, never overlapping) and posts `mode: 'stream'` telemetry per segment. It stops
+on toggle off, the app leaving the foreground (unsent frames dropped), a 404 (session
+expired), an error, or after the shorter of the server's `max_session_s` and 120 s; the
+session is always DELETEd. Listen is disabled meanwhile. Glasses: the camera stays attached
+with frame export on for the whole session; temp JPEGs are deleted after upload.
 
 ## Robustness
 

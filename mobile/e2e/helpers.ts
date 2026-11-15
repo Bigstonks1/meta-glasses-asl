@@ -8,6 +8,7 @@ export async function stubSpeech(page: Page) {
     window.speechSynthesis.speak = (u: SpeechSynthesisUtterance) => {
       spoken.push(u.text);
       setTimeout(() => u.onstart?.(new Event('start') as SpeechSynthesisEvent), 10);
+      setTimeout(() => u.onend?.(new Event('end') as SpeechSynthesisEvent), 30);
     };
   });
 }

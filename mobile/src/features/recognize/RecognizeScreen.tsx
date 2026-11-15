@@ -10,6 +10,8 @@ import { color, font, size, space, touch } from '../../ui/tokens';
 import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
 import type { Settings } from '../settings/settings';
+import { AlwaysListening, AlwaysToggle, stopNotice } from '../stream/AlwaysListeningView';
+import { useAlwaysListening } from '../stream/useAlwaysListening';
 import { CameraPreview } from './CameraPreview';
 import { GlassesPreview } from './GlassesPreview';
 import { describeLatency } from './describeLatency';
@@ -49,12 +51,16 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
       if (!settled.ok) health.refresh();
     },
   });
+  // Always-on listening (FR12): off on every launch; push-to-recognize is disabled while it is on.
+  const always = useAlwaysListening(client, getSource, sessionId, settings.network);
+  const streamOn = always.on;
   const [signerOpen, setSignerOpen] = useState(false);
-  const live = state.phase === 'capturing';
+  const pushLive = state.phase === 'capturing';
+  const live = pushLive || streamOn; // the violet camera-on look
   const working = state.phase === 'sending' || !!state.speaking;
   const busy = live || working;
   const retry = state.phase === 'error' || (state.phase === 'done' && state.result?.status !== 'recognized');
-  const listenLabel = live
+  const listenLabel = pushLive
     ? 'Finish now'
     : state.phase === 'sending'
       ? 'Working'
@@ -109,7 +115,9 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
         {settings.storeLandmarks ? <RecordingBanner /> : null}
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
-        {live ? (
+        {streamOn ? (
+          <AlwaysListening state={always.state} />
+        ) : pushLive ? (
           <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
@@ -131,29 +139,35 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
           />
         ) : (
           <Hero
-            lead={state.notice ?? 'Tap Listen, then ask the signer for one sign.'}
-            leadTestID={state.notice ? 'notice-text' : undefined}
+            lead={stopNotice(always.state) ?? state.notice ?? 'Tap Listen, then ask the signer for one sign.'}
+            leadTestID={stopNotice(always.state) || state.notice ? 'notice-text' : undefined}
             hero="Ready"
           />
         )}
       </ScrollView>
 
       <View style={styles.footer}>
+        <AlwaysToggle
+          on={streamOn}
+          inverted={live}
+          disabled={pushLive || working || always.state.phase === 'stopping'}
+          onToggle={always.toggle}
+        />
         <Pressable
           testID="listen-button"
           accessibilityRole="button"
           accessibilityLabel={listenLabel}
-          accessibilityState={{ disabled: working, busy: working }}
-          disabled={working}
+          accessibilityState={{ disabled: working || streamOn, busy: working }}
+          disabled={working || streamOn}
           onPress={toggle}
           style={({ pressed }) => [
             styles.listen,
-            live && styles.listenLive,
-            working && styles.listenBusy,
+            pushLive && styles.listenLive,
+            (working || streamOn) && styles.listenBusy,
             pressed && styles.pressed,
           ]}
         >
-          <Text style={[styles.listenText, live && styles.listenTextLive]}>
+          <Text style={[styles.listenText, pushLive && styles.listenTextLive]}>
             {listenLabel}
           </Text>
         </Pressable>
