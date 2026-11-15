@@ -7,7 +7,9 @@ Layout (Kaggle ISLR order): 543 points per frame, x/y/z, NaN where a part was no
     right_hand  522..542
 
 Cache file: one compressed .npz per clip with keys xyz (T,543,3) float32, pose_visibility
-(T,33) float32, t_ms (T,) int64, fps () float32.
+(T,33) float32, t_ms (T,) int64, fps () float32, and optionally frame_size (2,) int32 = the
+source frame's (width, height), needed for aspect correction (written by the server's landmark
+store; absent from the ASL Citizen cache, whose sizes aspect_eval reads from the videos).
 """
 
 import os
@@ -68,15 +70,32 @@ def from_frames(frames) -> Landmarks:
     return lm
 
 
-def save_npz(path: str | Path, lm: Landmarks, fps: float) -> None:
+def save_npz(
+    path: str | Path, lm: Landmarks, fps: float, frame_size: tuple[int, int] | None = None
+) -> None:
     """Atomic write (tmp file + rename) so an interrupted batch run never leaves a partial file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.stem + ".tmp.npz")
+    extra = {} if frame_size is None else {"frame_size": np.asarray(frame_size, np.int32)}
     np.savez_compressed(
-        tmp, xyz=lm.xyz, pose_visibility=lm.pose_visibility, t_ms=lm.t_ms, fps=np.float32(fps)
+        tmp,
+        xyz=lm.xyz,
+        pose_visibility=lm.pose_visibility,
+        t_ms=lm.t_ms,
+        fps=np.float32(fps),
+        **extra,
     )
     os.replace(tmp, path)
+
+
+def load_frame_size(path: str | Path) -> tuple[int, int] | None:
+    """(width, height) of the source frames, if the file records it."""
+    with np.load(path) as z:
+        if "frame_size" not in z:
+            return None
+        w, h = (int(v) for v in z["frame_size"])
+        return w, h
 
 
 def load_npz(path: str | Path) -> tuple[Landmarks, float]:
