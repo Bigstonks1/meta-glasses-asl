@@ -71,4 +71,39 @@ describe('phone camera source', () => {
     await expect(source.stop()).rejects.toThrow('The phone camera stopped: Camera is not running');
     expect(mockDeleted).toEqual(['shot0.jpg', 'shot1.jpg']);
   });
+
+  it('streams small copies in order on the session clock and deletes each original', async () => {
+    const { camera, now } = fakeCamera(100);
+    const source = createPhoneCameraSource(() => camera as never, now, resize);
+    const frames: { uri: string; t_ms: number }[] = [];
+    const onError = jest.fn();
+    const info = await source.startStream((f) => frames.push(f), onError);
+    expect(info).toEqual({ fps: 15, sourceResolution: [1920, 1080] });
+    while (frames.length < 4) await flush();
+    await source.stopStream();
+
+    expect(frames.slice(0, 3)).toEqual([
+      { uri: 'small-shot0.jpg', t_ms: 0 },
+      { uri: 'small-shot1.jpg', t_ms: 100 },
+      { uri: 'small-shot2.jpg', t_ms: 200 },
+    ]);
+    expect(mockDeleted).toEqual(expect.arrayContaining(['shot0.jpg', 'shot1.jpg', 'shot2.jpg']));
+    expect(mockDeleted).not.toContain('small-shot0.jpg');
+    source.releaseFrames(frames);
+    expect(mockDeleted).toContain('small-shot0.jpg');
+    expect(onError).not.toHaveBeenCalled();
+    const calls = camera.takePictureAsync.mock.calls.length;
+    for (let k = 0; k < 5; k++) await flush();
+    expect(camera.takePictureAsync.mock.calls.length).toBe(calls); // stopped
+  });
+
+  it('reports a camera failure mid-stream through onError', async () => {
+    const { camera, now } = fakeCamera(100, 2);
+    const source = createPhoneCameraSource(() => camera as never, now, resize);
+    const onError = jest.fn();
+    await source.startStream(() => {}, onError);
+    while (onError.mock.calls.length === 0) await flush();
+    expect(onError.mock.calls[0][0].message).toBe('The phone camera stopped: Camera is not running');
+    await source.stopStream();
+  });
 });

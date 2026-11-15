@@ -75,6 +75,7 @@ describe('api client', () => {
     const report = {
       request_id: 'req-1',
       source: 'mock' as const,
+      mode: 'push' as const,
       capture_start_ms_epoch: 1,
       capture_end_ms_epoch: 2,
       request_sent_ms_epoch: 3,
@@ -88,9 +89,9 @@ describe('api client', () => {
     const server = fakeServer();
     const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: server.fetch });
 
-    const session = await createStreamSession(client, { source: 'mock', fps: 15 });
+    const session = await createStreamSession(client, { source: 'mock', fps: 15, top_k: 3 });
     expect(session.session_id).toBe('sess-1');
-    expect(server.calls[0]).toMatchObject({ method: 'POST', path: '/v1/sessions', body: { source: 'mock', fps: 15 } });
+    expect(server.calls[0]).toMatchObject({ method: 'POST', path: '/v1/sessions', body: { source: 'mock', fps: 15, top_k: 3 } });
 
     const meta = { seq: 0, fps: 15, frame_timestamps_ms: [0, 67] };
     const { result, payloadBytes } = await postStreamChunk(client, 'sess-1', meta, [{ uri: 'a.jpg' }, { uri: 'b.jpg' }]);

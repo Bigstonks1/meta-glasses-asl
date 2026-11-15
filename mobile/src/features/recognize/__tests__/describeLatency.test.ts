@@ -3,6 +3,7 @@ import { describeLatency } from '../describeLatency';
 const base = {
   request_id: 'r1',
   source: 'mock' as const,
+  mode: 'push' as const,
   capture_start_ms_epoch: 1000,
   capture_end_ms_epoch: 3000,
   request_sent_ms_epoch: 3050,

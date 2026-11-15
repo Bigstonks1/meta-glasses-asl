@@ -23,7 +23,24 @@ export interface FrameSource {
   kind: FrameSourceKind;
   start(): Promise<void>;
   stop(): Promise<Capture>;
+  /**
+   * Always-on listening (FR12): keeps capturing until stopStream(), handing each
+   * frame to `onFrame` as it arrives, in order, with `t_ms` on the session clock
+   * (ms since the stream's first frame). `onError` fires once if the camera fails
+   * mid-stream. Resolves once frames are flowing.
+   */
+  startStream(onFrame: (frame: Frame) => void, onError: (e: Error) => void): Promise<StreamInfo>;
+  /** Stops capturing. Frames already handed out stay valid until released. */
+  stopStream(): Promise<void>;
+  /** Deletes the temporary files of frames handed out by the stream (after upload, or when dropped). */
+  releaseFrames(frames: Frame[]): void;
 }
+
+export type StreamInfo = {
+  /** Nominal frame rate, for the session request. */
+  fps: number;
+  sourceResolution?: [number, number];
+};
 
 export const SOURCE_LABELS: Record<FrameSourceKind, string> = {
   glasses: 'Glasses camera',

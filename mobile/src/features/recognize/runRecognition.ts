@@ -130,6 +130,7 @@ export async function runRecognition(
       client_request_id: clientRequestId,
       session_id: deps.sessionId,
       source: deps.source.kind,
+      mode: 'push',
       capture_start_ms_epoch: captureStart,
       capture_end_ms_epoch: captureEnd,
       request_sent_ms_epoch: requestSent,

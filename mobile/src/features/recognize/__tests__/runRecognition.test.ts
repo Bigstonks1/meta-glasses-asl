@@ -23,6 +23,9 @@ function fakeSource(frameCount: number, extra: Partial<Capture> = {}): FrameSour
         ...extra,
       };
     },
+    startStream: async () => ({ fps: 15 }),
+    stopStream: async () => {},
+    releaseFrames: () => {},
   };
   return source;
 }

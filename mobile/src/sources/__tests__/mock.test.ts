@@ -39,4 +39,24 @@ describe('mock frame source', () => {
     expect(capture.frames.length).toBeGreaterThanOrEqual(8);
     expect(typeof capture.frames[0].uri).toBe('string');
   });
+
+  it('streams the bundled frames in a loop at 15 fps until stopped', async () => {
+    jest.useFakeTimers();
+    try {
+      const source = createMockSource({ load: async () => URIS });
+      const frames: { uri: string; t_ms: number }[] = [];
+      const info = await source.startStream((f) => frames.push(f), () => {});
+      expect(info).toEqual({ fps: 15, sourceResolution: [480, 640] });
+      jest.advanceTimersByTime(1000);
+      await source.stopStream();
+      jest.advanceTimersByTime(1000);
+
+      expect(frames.length).toBeGreaterThanOrEqual(14);
+      expect(frames.length).toBeLessThanOrEqual(15);
+      expect(frames[0]).toEqual({ uri: 'a.jpg', t_ms: 0 });
+      expect(frames[4]).toEqual({ uri: 'b.jpg', t_ms: 267 });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

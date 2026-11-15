@@ -2,7 +2,7 @@ import type { CameraView } from 'expo-camera';
 import { File } from 'expo-file-system';
 import { SaveFormat, manipulateAsync } from 'expo-image-manipulator';
 
-import { type Capture, type FrameSource, JPEG_QUALITY, MAX_LONG_SIDE, TARGET_FPS } from './types';
+import { type Capture, type Frame, type FrameSource, JPEG_QUALITY, MAX_LONG_SIDE, type StreamInfo, TARGET_FPS } from './types';
 
 /** One still; `small` is its <= 640 px copy, made while the capture continues. */
 type Shot = { uri: string; at: number; width: number; height: number; small: Promise<string> };
@@ -28,6 +28,19 @@ export function createPhoneCameraSource(
 ): FrameSource {
   let running = false;
   let loop: Promise<Shot[]> = Promise.resolve([]);
+  let streaming = false;
+  let streamDone: Promise<void> = Promise.resolve();
+
+  async function readyCamera(): Promise<Camera> {
+    // The preview can take seconds to become ready (first launch, emulator): wait a little.
+    let camera = getCamera();
+    for (let waited = 0; !camera && waited < readyTimeoutMs; waited += 100) {
+      await new Promise((r) => setTimeout(r, 100));
+      camera = getCamera();
+    }
+    if (!camera) throw new Error(CAMERA_NOT_READY);
+    return camera;
+  }
 
   async function grab(camera: Camera, shots: Shot[]): Promise<Shot[]> {
     const interval = 1000 / TARGET_FPS;
@@ -47,13 +60,7 @@ export function createPhoneCameraSource(
   return {
     kind: 'phone_camera',
     async start() {
-      // The preview can take seconds to become ready (first launch, emulator): wait a little.
-      let camera = getCamera();
-      for (let waited = 0; !camera && waited < readyTimeoutMs; waited += 100) {
-        await new Promise((r) => setTimeout(r, 100));
-        camera = getCamera();
-      }
-      if (!camera) throw new Error(CAMERA_NOT_READY);
+      const camera = await readyCamera();
       running = true;
       const shots: Shot[] = [];
       loop = grab(camera, shots).catch((e: unknown) => {
@@ -78,6 +85,64 @@ export function createPhoneCameraSource(
         sourceResolution: first ? [first.width, first.height] : undefined,
         cleanup: async () => deleteFiles([...shots.map((s) => s.uri), ...frames.map((f) => f.uri)]),
       };
+    },
+    /**
+     * The same still loop, without an end: each still is downsized, its original
+     * deleted, and the small copy handed to `onFrame` in capture order. Resolves
+     * after the first still. The small copies are deleted by releaseFrames().
+     */
+    async startStream(onFrame: (frame: Frame) => void, onError: (e: Error) => void): Promise<StreamInfo> {
+      const camera = await readyCamera();
+      streaming = true;
+      let t0: number | undefined;
+      let delivered: Promise<void> = Promise.resolve();
+      let firstShot: (info: StreamInfo) => void = () => {};
+      let started = false;
+      let resizeError: unknown;
+      const info = new Promise<StreamInfo>((resolve) => (firstShot = resolve));
+      const interval = 1000 / TARGET_FPS;
+
+      const run = async () => {
+        while (streaming) {
+          const asked = now();
+          const pic = await camera.takePictureAsync({ quality: JPEG_QUALITY, skipProcessing: true, shutterSound: false });
+          if (!pic) throw new Error('it returned no picture');
+          const at = now();
+          t0 ??= at;
+          const t_ms = at - t0;
+          const small = resize(pic.uri, pic.width, pic.height).finally(() => deleteFiles([pic.uri]));
+          small.catch((e: unknown) => {
+            streaming = false;
+            resizeError ??= e;
+          });
+          delivered = delivered.then(() => small).then((uri) => onFrame({ uri, t_ms }), () => {});
+          if (!started) {
+            started = true;
+            firstShot({ fps: TARGET_FPS, sourceResolution: [pic.width, pic.height] });
+          }
+          const wait = interval - (now() - asked);
+          if (wait > 0 && streaming) await new Promise((r) => setTimeout(r, wait));
+        }
+        await delivered;
+        if (resizeError) throw resizeError;
+      };
+      const failure = new Promise<never>((_, reject) => {
+        streamDone = run().catch((e: unknown) => {
+          streaming = false;
+          const error = new Error(`The phone camera stopped: ${e instanceof Error ? e.message : String(e)}`);
+          if (started) onError(error);
+          reject(error);
+        });
+      });
+      failure.catch(() => {}); // after the first still, failures go to onError
+      return Promise.race([info, failure]);
+    },
+    async stopStream() {
+      streaming = false;
+      await streamDone;
+    },
+    releaseFrames(frames: Frame[]) {
+      deleteFiles(frames.map((f) => f.uri));
     },
   };
 }
