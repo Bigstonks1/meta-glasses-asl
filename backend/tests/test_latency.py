@@ -35,6 +35,18 @@ def test_report_medians_and_join():
     assert rows["&nbsp;&nbsp;- inference"].endswith("| 0 | n/a | n/a |")
 
 
+def test_push_and_stream_reports_are_kept_apart():
+    row = {"capture_end_ms_epoch": 0, "tts_start_ms_epoch": 900}
+    client = [
+        {"request_id": "old", "source": "glasses", **row},  # written before `mode` existed
+        {"request_id": "p", "source": "glasses", "mode": "push", **row},
+        {"request_id": "s", "source": "glasses", "mode": "stream", **row, "tts_start_ms_epoch": 5},
+    ]
+    assert "2 recognitions (mode = push" in latency.report(client, [], source="glasses")
+    stream = latency.report(client, [], mode="stream")
+    assert "1 recognitions (mode = stream)" in stream and "| 1 | 5 | 5 |" in stream
+
+
 def test_cli_on_live_server_logs(client, telemetry_log, capsys):
     r = client.post("/v1/recognize/frames", files=[*meta_part().items(), *frames_files(10)])
     rid = r.json()["request_id"]
