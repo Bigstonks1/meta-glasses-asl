@@ -222,8 +222,9 @@ def evaluate(seqs: list[Sequence], clf: Classifier, cfg: SegmenterConfig | None,
         t = s.lm.t_ms
         pred_ms = [(int(t[a]), int(t[b])) for a, b in frames]
         gt_ms = [sg.hands_ms for sg in s.signs]
-        pairs = match(pred_ms, gt_ms)
         ref = [sg.label for sg in s.signs]
+        # Oracle spans are the signs themselves (matched top-1 = plain top-1).
+        pairs = match(pred_ms, gt_ms) if oracle is None else [(i, i) for i in range(len(ref))]
         hyp = [r[0] for r in res]
         out.append(
             {
