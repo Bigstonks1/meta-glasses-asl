@@ -73,8 +73,12 @@ class SegmentSpan:
 
 
 class Segmenter:
-    def __init__(self, config: SegmenterConfig | None = None):
+    def __init__(self, config: SegmenterConfig | None = None, record: bool = False):
         self.cfg = config or SegmenterConfig()
+        # record=True keeps (t_ms, hands present, smoothed speed, state) per frame for the dev
+        # stream viewer until take_trace() collects it. Off by default: no cost.
+        self.record = record
+        self._trace: list[tuple[int, bool, float, str]] = []
         self.n = 0  # frames pushed so far
         self.t: list[int] = []  # t_ms of every frame (ints are cheap; trimmed with keep_from)
         self._t0 = 0  # frame index of self.t[0]
@@ -179,9 +183,16 @@ class Segmenter:
             present, speed = self._features(lm.xyz[k], t)
             self.n += 1
             seg = self._step(i, present, speed)
+            if self.record:
+                self._trace.append((t, present, speed, self.state))
             if seg is not None:
                 out.append(seg)
         return out
+
+    def take_trace(self) -> list[tuple[int, bool, float, str]]:
+        """Per-frame (t_ms, present, speed, state) recorded since the last call (record=True)."""
+        rows, self._trace = self._trace, []
+        return rows
 
     def flush(self) -> list[SegmentSpan]:
         """End of stream: finish a sign in progress, if it qualifies."""

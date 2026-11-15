@@ -167,7 +167,15 @@ def create_app(
         log.warning("ASL_DEBUG_VIEW: dev debug window on (in memory only)")
 
     stream_settings = stream_settings or StreamSettings.from_env()
-    sessions = SessionManager(service, stream_settings) if service is not None else None
+    sessions = (
+        SessionManager(
+            service,
+            stream_settings,
+            on_chunk=debug_viewer.submit_stream if debug_viewer is not None else None,
+        )
+        if service is not None
+        else None
+    )
 
     app = FastAPI(title="GlassSign Recognition API", version=API_VERSION)
     app.state.debug_viewer = debug_viewer

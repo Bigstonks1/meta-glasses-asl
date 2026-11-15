@@ -18,6 +18,7 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -25,6 +26,7 @@ import numpy as np
 from asl_ml.landmarks import Landmarks
 from asl_ml.preprocess import correct_aspect
 from asl_ml.segment import DEFAULT_CONFIG, Segmenter, SegmenterConfig, SegmentSpan, crop
+from asl_server.debug_view import StreamDebugPayload
 from asl_server.inference import MIN_HANDS_RATIO, RecognitionService, decode_jpegs
 from asl_server.schemas import Segment, StageTimings, StreamSessionRequest
 
@@ -93,6 +95,7 @@ class SessionManager:
         settings: StreamSettings | None = None,
         segmenter_config: SegmenterConfig | None = None,
         clock=time.monotonic,
+        on_chunk: Callable[[StreamDebugPayload], None] | None = None,
     ):
         self.service = service
         self.settings = settings or StreamSettings()
@@ -100,6 +103,8 @@ class SessionManager:
             os.environ.get("ASL_SEGMENTER_CONFIG") or DEFAULT_CONFIG
         )
         self.clock = clock
+        # Dev stream viewer hook (ASL_DEBUG_VIEW): must not block; gets in-memory data only.
+        self.on_chunk = on_chunk
         self._sessions: dict[str, StreamSession] = {}
         self._lock = threading.Lock()
 
@@ -121,7 +126,7 @@ class SessionManager:
         s = StreamSession(
             session_id=str(uuid.uuid4()),  # a UUID, so LatencyReport.session_id can carry it
             request=req,
-            segmenter=Segmenter(self.segmenter_config),
+            segmenter=Segmenter(self.segmenter_config, record=self.on_chunk is not None),
             created=now,
             last_seen=now,
         )
@@ -147,12 +152,15 @@ class SessionManager:
         with s.lock:
             segments, inference_ms = self._emit(s, s.segmenter.flush())
             s.buffer = None
-        return ChunkOutcome(
+        out = ChunkOutcome(
             segments=segments,
             signing=False,
             hands_in_view=None,
             timings=StageTimings(inference_ms=inference_ms, total_server_ms=_ms(t0)),
         )
+        if self.on_chunk is not None:
+            self.on_chunk(self._debug(s, None, [], None, [], out, ended=True))
+        return out
 
     def process_chunk(
         self, s: StreamSession, seq: int, blobs: list[bytes], timestamps: list[int]
@@ -171,11 +179,12 @@ class SessionManager:
             new = [i for i, t in enumerate(timestamps) if t > s.last_t]
             decode_ms = landmarks_ms = None
             spans: list[SegmentSpan] = []
+            images, raw_lm = [], None
             if new:
                 images = decode_jpegs([blobs[i] for i in new])
                 decode_ms = _ms(t0)
                 t1 = time.perf_counter()
-                lm = self.service.extractor.extract(images, [timestamps[i] for i in new])
+                lm = raw_lm = self.service.extractor.extract(images, [timestamps[i] for i in new])
                 landmarks_ms = _ms(t1)
                 if self.service.aspect_ref is not None:
                     w, h = images[0].size
@@ -191,7 +200,7 @@ class SessionManager:
                 if keep > s.buffer_start:
                     s.buffer = crop(s.buffer, keep - s.buffer_start, len(s.buffer) - 1)
                     s.buffer_start = keep
-            return ChunkOutcome(
+            out = ChunkOutcome(
                 segments,
                 s.segmenter.signing,
                 s.hands_in_view,
@@ -202,6 +211,26 @@ class SessionManager:
                     total_server_ms=_ms(t0),
                 ),
             )
+            if self.on_chunk is not None:
+                ts = [timestamps[i] for i in new]
+                self.on_chunk(self._debug(s, seq, images, raw_lm, ts, out, ended=False))
+            return out
+
+    def _debug(self, s, seq, images, raw_lm, ts, out: ChunkOutcome, ended) -> StreamDebugPayload:
+        return StreamDebugPayload(
+            session_id=s.session_id,
+            seq=seq,
+            images=images,
+            landmarks=raw_lm,
+            timestamps_ms=ts,
+            trace=s.segmenter.take_trace(),
+            segments=out.segments,
+            signing=out.signing,
+            timings=out.timings,
+            motion_threshold=self.segmenter_config.motion_threshold,
+            source=s.request.source,
+            ended=ended,
+        )
 
     def _emit(
         self, s: StreamSession, spans: list[SegmentSpan]

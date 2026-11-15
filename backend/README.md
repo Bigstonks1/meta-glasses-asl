@@ -59,6 +59,13 @@ After each `POST /v1/recognize/frames`, a window loops that request until the ne
 - **Bottom:** status, top-k with probabilities, τ, `hands_detected_ratio`, model, source, fps,
   frames received vs model frames, server stage timings.
 
+**Always-on sessions (FR12)** switch the same window to a live stream view: the latest chunk's
+frames with landmarks on the left, and on the right a rolling 12 s timeline of the segmenter:
+smoothed hand speed against the motion threshold, hands in view, the rest / signing / ending state,
+and each emitted segment with its top prediction (green recognized, yellow low confidence). The
+bottom line shows the session, chunk count, frames and fps per chunk, and server ms per chunk.
+Chunks are queued, not replaced, so the timeline has no gaps; still in memory only.
+
 Keys: `q` closes the window (it reopens on the next request), space pauses, `r` replays. The
 window runs on its own thread; the hand-off adds ~0.01 ms per request. Nothing is written to
 disk: only the latest request is held in memory, replaced by the next one.
