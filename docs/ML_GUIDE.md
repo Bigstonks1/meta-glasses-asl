@@ -185,9 +185,11 @@ server.
    on test.
 2. **Which model to serve.** vidaug beats v1 everywhere; the fine-tuned Kaggle-ISLR-1st
    architecture beats both. Decide (with the author) and export it as a servable artifact.
-3. **Glasses test set evaluation.** Once recordings exist (consent + IRB gate, PRD §8.2), add a
-   glasses condition to `evaluate` (`--condition glasses=<landmarks dir>,<labels csv>`), with and
-   without aspect correction.
+3. **Glasses test set evaluation.** Recording and scoring are built
+   ([`glasses-test-protocol.md`](glasses-test-protocol.md)): `evaluate` takes
+   `--condition glasses=glasses/store,glasses/store/labels.csv` and the same with `,aspect=4:3`.
+   Recording waits for consent and the IRB gate (PRD §8.2). Freeze the model choice before
+   running it.
 4. **Keypoints.** We use hands + 7 pose points + 40 lip points (89). The Kaggle ISLR winner added
    4 nose and 32 eye points; full face meshes generally hurt in the literature. Ablate on val.
 5. **Threshold transfer to unseen signers.** τ from val over-promises precision on test signers;

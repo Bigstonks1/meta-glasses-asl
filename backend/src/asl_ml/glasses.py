@@ -103,7 +103,7 @@ def record(
     signs: list[dict],
     signer: str,
     lighting: str,
-    reps: int = 2,
+    reps: int = 1,
     seed: int = 0,
     ask: Callable[[str], str] = input,
     say: Callable[[str], None] = print,
@@ -187,7 +187,7 @@ def main(argv=None) -> None:
     r.add_argument("--signs", type=Path, default=CONFIGS_DIR / "glasses_signs.json")
     r.add_argument("--signer", required=True, help="pseudonymous code, e.g. S1 (never a name)")
     r.add_argument("--lighting", required=True, choices=["bright", "dim"])
-    r.add_argument("--reps", type=int, default=2)
+    r.add_argument("--reps", type=int, default=1, help="takes per sign per lighting")
     r.add_argument("--seed", type=int, default=0)
     a = p.parse_args(argv)
 
