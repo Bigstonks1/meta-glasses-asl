@@ -10,7 +10,14 @@
       "supportsTablet": false,
       "bundleIdentifier": "edu.boisestate.glasssign",
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "GlassSign sends captured frames to the recognition server on your laptop over the local network."
+        "NSLocalNetworkUsageDescription": "GlassSign sends captured frames to the recognition server on your laptop over the local network, and may connect to your glasses over Wi-Fi.",
+        "NSBonjourServices": [
+          "_bonjour._tcp"
+        ],
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -21,7 +28,10 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "edu.boisestate.glasssign"
+      "package": "edu.boisestate.glasssign",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -36,8 +46,27 @@
           "recordAudioAndroid": false,
           "microphonePermission": false
         }
+      ],
+      [
+        "@chrisgocode/expo-meta-wearables-dat",
+        {
+          "urlScheme": "glasssign",
+          "bluetoothUsageDescription": "GlassSign connects to your Meta glasses over Bluetooth to use their camera while you tap Listen."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": { "minSdkVersion": 31 }
+        }
       ]
     ],
-    "scheme": "glasssign"
+    "scheme": "glasssign",
+    "extra": {
+      "eas": {
+        "projectId": "5dbe2b57-70e8-44b6-9f1e-987c22398578"
+      }
+    },
+    "owner": "jasondo"
   }
 }

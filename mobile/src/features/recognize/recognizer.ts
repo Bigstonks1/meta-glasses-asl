@@ -12,7 +12,7 @@ export type RecognizeState = {
   /** Client timestamps for `result`, once speech has started (debug line). */
   latency?: LatencyReport;
   fps?: number;
-  /** Epoch ms when the current window opened (for the countdown). */
+  /** Epoch ms when the current window opened (for the countdown); unset while the camera starts. */
   startedAt?: number;
   /** True from the answer until speech has started; taps are ignored meanwhile. */
   speaking?: boolean;
@@ -23,7 +23,7 @@ export type Settled = { ok: true; outcome: RecognitionOutcome } | { ok: false; e
 
 export type RunFn = (
   stopRequested: Promise<StopReason>,
-  hooks: { onSending: () => void; onResult: (result: RecognitionResult) => void },
+  hooks: { onWindowOpen: () => void; onSending: () => void; onResult: (result: RecognitionResult) => void },
 ) => Promise<RecognitionOutcome>;
 
 export const CANCELLED_NOTICE = 'Listening stopped because the app left the screen. Nothing was sent.';
@@ -63,9 +63,12 @@ export function createRecognizer(onChange: (state: RecognizeState) => void, now:
       const stopRequested = new Promise<StopReason>((resolve) => {
         stop = resolve;
       });
-      set({ phase: 'capturing', startedAt: now() });
+      set({ phase: 'capturing' }); // no startedAt until the camera is actually capturing
 
       run(stopRequested, {
+        onWindowOpen: () => {
+          if (stop) set({ phase: 'capturing', startedAt: now() });
+        },
         onSending: () => {
           stop = null;
           set({ phase: 'sending' });

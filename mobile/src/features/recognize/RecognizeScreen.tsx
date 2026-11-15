@@ -11,6 +11,7 @@ import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
 import type { Settings } from '../settings/settings';
 import { CameraPreview } from './CameraPreview';
+import { GlassesPreview } from './GlassesPreview';
 import { describeLatency } from './describeLatency';
 import { STATUS_LABEL, describeResult, percent, resultHint, signerText } from './describeResult';
 import { MAX_WINDOW_MS } from './runRecognition';
@@ -41,6 +42,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
   );
   const { state, toggle } = useRecognize(client, getSource, sessionId, {
     network: settings.network,
+    maxWindowMs: settings.windowMs,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
@@ -104,8 +106,9 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
 
       <ScrollView contentContainerStyle={styles.body}>
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
+        {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
         {live ? (
-          <Capturing startedAt={state.startedAt ?? 0} />
+          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
@@ -190,23 +193,28 @@ export function Hero({
 }
 
 /** The violet camera-on state (US5); shared with the Trials screen. */
-export function Capturing({ startedAt }: { startedAt: number }) {
+export function Capturing({ startedAt, windowMs = MAX_WINDOW_MS }: { startedAt?: number; windowMs?: number }) {
   const reduceMotion = useReduceMotion();
-  const [now, setNow] = useState(startedAt);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(id);
   }, []);
-  const remaining = Math.max(0, MAX_WINDOW_MS - (now - startedAt));
+  // No startedAt yet: the camera is still starting (the glasses take ~1-2 s), so the clock hasn't begun.
+  const remaining = startedAt === undefined ? windowMs : Math.max(0, windowMs - (now - startedAt));
 
   return (
     <View style={styles.heroBlock} testID="recognizing" accessibilityLiveRegion="assertive">
       <Text style={[styles.lead, styles.onLive]}>The camera is on. Frames go to your laptop and are not saved.</Text>
       <Text style={[styles.hero, styles.onLive]}>Recognizing</Text>
-      <Text style={[styles.lead, styles.onLive]}>{(remaining / 1000).toFixed(1)} s left. Tap Finish now when the sign ends.</Text>
+      <Text style={[styles.lead, styles.onLive]}>
+        {startedAt === undefined
+          ? 'Starting the camera… get ready to sign.'
+          : `${(remaining / 1000).toFixed(1)} s left. Tap Finish now when the sign ends.`}
+      </Text>
       {reduceMotion ? null : (
         <View style={styles.track}>
-          <View style={[styles.fill, { width: `${(remaining / MAX_WINDOW_MS) * 100}%` }]} />
+          <View style={[styles.fill, { width: `${(remaining / windowMs) * 100}%` }]} />
         </View>
       )}
     </View>
