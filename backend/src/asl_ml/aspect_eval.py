@@ -177,8 +177,9 @@ def main(argv=None) -> None:
         + " | ".join(acc(m, "raw") + acc(m, "portrait") + delta(m, "raw", "portrait"))
         + " |",
         "",
-        f"{mixed} of {len(by_signer)} signers have clips of more than one frame size, so the "
-        "rows of A mostly compare different people; B and C are paired on the same clips.",
+        f"{mixed} of {len(by_signer)} signers have clips of more than one frame size"
+        + (", so the rows of A compare different people" if mixed == 0 else "")
+        + "; B and C are paired on the same clips.",
     ]
     out = arts / "eval" / cfg["model_id"]
     out.mkdir(parents=True, exist_ok=True)
