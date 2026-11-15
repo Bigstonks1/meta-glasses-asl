@@ -43,6 +43,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
   const { state, toggle } = useRecognize(client, getSource, sessionId, {
     network: settings.network,
     maxWindowMs: settings.windowMs,
+    storeLandmarks: settings.storeLandmarks,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
@@ -105,10 +106,11 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
       </View>
 
       <ScrollView contentContainerStyle={styles.body}>
+        {settings.storeLandmarks ? <RecordingBanner /> : null}
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
         {live ? (
-          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} />
+          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
@@ -193,7 +195,27 @@ export function Hero({
 }
 
 /** The violet camera-on state (US5); shared with the Trials screen. */
-export function Capturing({ startedAt, windowMs = MAX_WINDOW_MS }: { startedAt?: number; windowMs?: number }) {
+/** Shown while test-set recording is on, so the wearer and signer always know (Settings). */
+export function RecordingBanner() {
+  return (
+    <View style={styles.banner} testID="recording-banner" accessibilityRole="alert">
+      <Text style={styles.bannerText}>
+        Test-set recording is on: the landmarks of each sign are saved on the laptop (not the video). Only
+        record people who signed the consent form.
+      </Text>
+    </View>
+  );
+}
+
+export function Capturing({
+  startedAt,
+  windowMs = MAX_WINDOW_MS,
+  saving = false,
+}: {
+  startedAt?: number;
+  windowMs?: number;
+  saving?: boolean;
+}) {
   const reduceMotion = useReduceMotion();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -205,7 +227,11 @@ export function Capturing({ startedAt, windowMs = MAX_WINDOW_MS }: { startedAt?:
 
   return (
     <View style={styles.heroBlock} testID="recognizing" accessibilityLiveRegion="assertive">
-      <Text style={[styles.lead, styles.onLive]}>The camera is on. Frames go to your laptop and are not saved.</Text>
+      <Text style={[styles.lead, styles.onLive]}>
+        {saving
+          ? 'The camera is on. Frames go to your laptop and are not saved; their landmarks are saved for the test set.'
+          : 'The camera is on. Frames go to your laptop and are not saved.'}
+      </Text>
       <Text style={[styles.hero, styles.onLive]}>Recognizing</Text>
       <Text style={[styles.lead, styles.onLive]}>
         {startedAt === undefined
@@ -356,6 +382,8 @@ function SignerView({ result, onClose }: { result: RecognitionResult; onClose: (
 }
 
 const styles = StyleSheet.create({
+  banner: { backgroundColor: color.caution, padding: space.m },
+  bannerText: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.ink },
   screen: { flex: 1, backgroundColor: color.paper },
   screenLive: { backgroundColor: color.live },
   onLive: { color: color.onLive },

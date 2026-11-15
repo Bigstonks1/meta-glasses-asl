@@ -157,6 +157,30 @@ describe('runRecognition robustness', () => {
     expect(server.latencyReports()[0]).toMatchObject({ network: 'hotspot', session_id: SESSION });
   });
 
+  it('asks the server to store landmarks only when test-set recording is on', async () => {
+    const metas: unknown[] = [];
+    const server = fakeServer();
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (new URL(req.url).pathname === '/v1/recognize/frames') {
+        // RN's FormData type has no get(); the Node (undici) object the test runs on does.
+        const form = (await req.clone().formData()) as unknown as { get(name: string): unknown };
+        metas.push(JSON.parse(String(form.get('meta'))));
+      }
+      return server.fetch(req);
+    };
+    const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch });
+    const speak = jest.fn(async () => 1);
+    for (const storeLandmarks of [undefined, true]) {
+      const outcome = await runRecognition(
+        { client, source: fakeSource(10), sessionId: SESSION, speak, storeLandmarks },
+        Promise.resolve('finish'),
+      );
+      await outcome.telemetry;
+    }
+    expect(metas.map((m) => (m as { store_landmarks: boolean }).store_landmarks)).toEqual([false, true]);
+  });
+
   it('drops a cancelled window unsent and cleans up', async () => {
     const { server, client, speak } = setup();
     const cleanup = jest.fn(async () => {});

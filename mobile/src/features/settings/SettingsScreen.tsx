@@ -34,13 +34,14 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   );
   const [mockSet, setMockSet] = useState<MockSet>(initial.mockSet);
   const [windowMs, setWindowMs] = useState(initial.windowMs);
+  const [storeLandmarks, setStoreLandmarks] = useState(initial.storeLandmarks);
   const [error, setError] = useState<string | null>(null);
   const [check, setCheck] = useState<ConnectionCheck | 'checking' | null>(null);
 
   const save = () => {
     const problem = validateServerUrl(serverUrl);
     setError(problem);
-    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet, windowMs });
+    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet, windowMs, storeLandmarks });
   };
 
   const runCheck = () => {
@@ -172,6 +173,30 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           ))}
         </View>
         <Text style={styles.hint}>The longest the camera stays on per sign. Tap Finish now to end sooner.</Text>
+      </View>
+
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="record-label">
+          Test-set recording
+        </Text>
+        <View style={styles.pillRow} accessibilityRole="radiogroup" accessibilityLabelledBy="record-label">
+          {[false, true].map((on) => (
+            <Pressable
+              key={String(on)}
+              testID={`record-${on ? 'on' : 'off'}`}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on === storeLandmarks }}
+              onPress={() => setStoreLandmarks(on)}
+              style={[styles.pill, on === storeLandmarks && styles.pillSelected]}
+            >
+              <Text style={[styles.pillText, on === storeLandmarks && styles.pillTextSelected]}>{on ? 'On' : 'Off'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.hint}>
+          For the glasses test set only. The laptop saves the landmarks of each sign (never the video) when its
+          server is started for recording. Only with signed consent. Turns off when the app restarts.
+        </Text>
       </View>
 
       <View style={styles.actions}>

@@ -15,6 +15,11 @@ export type Settings = {
   network: NonNullable<LatencyReport['network']>;
   /** Longest capture window in ms (FR2 default 2.5 s; a tap ends it early). */
   windowMs: number;
+  /**
+   * Glasses test-set recording: ask the server to save each window's landmarks (never frames;
+   * the server must also be started with ASL_LANDMARK_STORE). Off on every launch.
+   */
+  storeLandmarks: boolean;
 };
 
 /** Capture window choices in Settings. 2.5 s is the FR2 default; 5.5 s is for slower signers and the glasses spike. */
@@ -30,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mockSet: 'hands',
   network: 'unknown',
   windowMs: WINDOW_CHOICES_MS[0],
+  storeLandmarks: false,
 };
 
 const KEY = 'glasssign.settings.v1';
@@ -37,7 +43,8 @@ const KEY = 'glasssign.settings.v1';
 export async function loadSettings(): Promise<Settings> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
-    return raw ? { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) } : DEFAULT_SETTINGS;
+    const saved = raw ? (JSON.parse(raw) as Partial<Settings>) : {};
+    return { ...DEFAULT_SETTINGS, ...saved, storeLandmarks: false }; // recording is never on at launch
   } catch {
     return DEFAULT_SETTINGS;
   }

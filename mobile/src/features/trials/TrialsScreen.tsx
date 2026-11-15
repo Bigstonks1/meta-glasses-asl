@@ -9,7 +9,7 @@ import { SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { CameraPreview } from '../recognize/CameraPreview';
 import { GlassesPreview } from '../recognize/GlassesPreview';
-import { Capturing } from '../recognize/RecognizeScreen';
+import { Capturing, RecordingBanner } from '../recognize/RecognizeScreen';
 import { STATUS_LABEL } from '../recognize/describeResult';
 import { useRecognize } from '../recognize/useRecognize';
 import type { Settings } from '../settings/settings';
@@ -59,6 +59,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
   const { state, toggle } = useRecognize(client, getSource, batch.id, {
     network: settings.network,
     maxWindowMs: settings.windowMs,
+    storeLandmarks: settings.storeLandmarks,
     onSettled: (settled) =>
       setBatch((b) => {
         const n = b.trials.length + 1;
@@ -106,10 +107,11 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
       </View>
 
       <ScrollView contentContainerStyle={styles.body}>
+        {settings.storeLandmarks ? <RecordingBanner /> : null}
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
         {live ? (
-          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} />
+          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
         ) : (
           <>
             <View style={styles.block}>

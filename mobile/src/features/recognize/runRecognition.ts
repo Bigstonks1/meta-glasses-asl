@@ -36,6 +36,8 @@ export type RecognitionDeps = {
   newId?: () => string;
   now?: () => number;
   maxWindowMs?: number;
+  /** Ask the server to save this window's landmarks for the glasses test set. */
+  storeLandmarks?: boolean;
   requestTimeoutMs?: number;
   /** How the phone reaches the server, for the latency study (LatencyReport.network). */
   network?: LatencyReport['network'];
@@ -107,7 +109,7 @@ export async function runRecognition(
       fps: capture.fps,
       frame_timestamps_ms: frames.map((f) => f.t_ms),
       top_k: TOP_K,
-      store_landmarks: false,
+      store_landmarks: deps.storeLandmarks ?? false,
       ...(capture.sourceResolution ? { source_resolution: capture.sourceResolution } : {}),
     };
 
