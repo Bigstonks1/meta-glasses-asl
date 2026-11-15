@@ -33,6 +33,14 @@ describe('capture window', () => {
   });
 });
 
+describe('test-set recording', () => {
+  it('is never on when the app starts, even if it was saved on', async () => {
+    const on = { ...(await loadSettings()), storeLandmarks: true };
+    await saveSettings(on);
+    expect((await loadSettings()).storeLandmarks).toBe(false);
+  });
+});
+
 describe('test connection', () => {
   it('reports the loaded model', async () => {
     const server = fakeServer();
