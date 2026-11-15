@@ -14,7 +14,7 @@ Implements `../contracts/openapi.yaml` v1.1.1. See `../AGENTS.md` (Backend conve
 ```bash
 cd backend
 uv sync
-ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
+ASL_ASPECT_REF=4:3 ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
 ```
 
 | Env var | Meaning |
@@ -26,6 +26,7 @@ ASL_MODEL_DIR=../artifacts/models/<model_id> uv run uvicorn asl_server.main:app 
 | `ASL_SERVER_TIMINGS_LOG` | JSONL of per-request server stage timings keyed by `request_id` (no frames or landmarks). Default: `server_timings.jsonl` next to the telemetry log. |
 | `ASL_CORS_ORIGINS` | Comma-separated browser origins allowed by CORS (no credentials). Default: Expo web dev, `http://localhost:8091,http://127.0.0.1:8091`. `*` allows any origin; empty disables CORS. Preflights are answered before the API-key check. |
 | `ASL_DEBUG_VIEW` | `1` opens a dev-only OpenCV window showing what the model received for the latest frames request (see below). Off by default. |
+| `ASL_ASPECT_REF` | Frame shape the model was trained on, e.g. `4:3`. If set, `/v1/recognize/frames` rescales landmark y so frames of any shape match it (`asl_ml.preprocess.correct_aspect`). **Set it to `4:3` for the current models** (ASL Citizen is 640×480; the glasses send portrait frames). Unset: no correction. Not applied to `/v1/recognize/landmarks`. |
 
 The server reads `keypoint_set`, `normalization` and `num_frames` from the artifact's `config.json`;
 keypoint sets are defined in `configs/keypoint_sets.yaml`. Uploaded frames are decoded in memory
@@ -40,7 +41,7 @@ requests are serialized on it. On the dev laptop (CPU, 30 frames of 640x480) thi
 To see whether a failed recognition comes from landmark detection or from the model:
 
 ```bash
-ASL_DEBUG_VIEW=1 ASL_MODEL_DIR=C:/Users/jason/personalprojects/glasssign-artifacts/models/transformer-hpl-v1   uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
+ASL_DEBUG_VIEW=1 ASL_ASPECT_REF=4:3 ASL_MODEL_DIR=$ASL_ARTIFACTS_ROOT/models/transformer-hpl-v1 \n  uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
 ```
 
 After each `POST /v1/recognize/frames`, a window loops that request until the next one arrives:
@@ -48,9 +49,10 @@ After each `POST /v1/recognize/frames`, a window loops that request until the ne
 - **Left:** the uploaded frames, replayed at `frame_timestamps_ms`, with the Holistic landmarks the
   request computed (hands green/blue, pose white, lips red), plus frame index, time, and which
   hands were detected.
-- **Right:** the exact tensor the classifier got (resampled to `num_frames`, normalized, missing
-  points = 0) drawn as a skeleton in normalized space, auto-fit over the clip, in sync with the
-  left pane. "model not run" for `no_hands`.
+- **Right:** the exact tensor the classifier got (aspect-corrected if `ASL_ASPECT_REF` is set,
+  resampled to `num_frames`, normalized, missing points = 0) drawn as a skeleton in normalized
+  space, auto-fit over the whole clip (so its size on screen means nothing), in sync with the left
+  pane. "model not run" for `no_hands`. The left pane always shows the raw landmarks.
 - **Bottom:** status, top-k with probabilities, τ, `hands_detected_ratio`, model, source, fps,
   frames received vs model frames, server stage timings.
 
@@ -145,6 +147,17 @@ uv run python -m asl_ml.evaluate --model-dir ../artifacts/models/transformer-hpl
 Watch a running degrade job: `uv run python -m asl_ml.progress` (matplotlib window, refreshes
 every 10 s: per-condition clips done / expected, mean hand-frame ratio vs clean on the same clips,
 overall ETA; `--once` prints a text table).
+
+### Frame-shape check
+
+```bash
+uv run python -m asl_ml.aspect_eval --model-dir ../artifacts/models/transformer-hpl-v1   # --ref 4:3
+```
+
+On the test split: accuracy per source frame size with and without `correct_aspect`, and 4:3 clips
+re-distorted to portrait (`--portrait 360x640`) geometry. Writes `artifacts/eval/<model_id>/aspect.md`
+and caches per-clip frame sizes in `artifacts/eval/frame_sizes.csv` (read from the first decoded
+frame, as extraction saw it). Results: `docs/results/aspect/`.
 
 `evaluate` adds, per condition, the change vs `clean` in percentage points with a 95% paired
 bootstrap CI over the clips both conditions have (`--reference` picks another baseline).

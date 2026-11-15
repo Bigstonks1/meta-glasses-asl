@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Course** | CS 457 Intro to AI, Boise State University, Fall 2026 (instructor: Dr. Xinyi Zhou) |
-| **Team** | Jason Do (solo; a teammate may join later) |
+| **Team** | Jason Do (author: app, server, integration) and an ML teammate (models, data, evaluation; joined 2026-11-14) |
 | **Status** | Draft v0.1, 2026-11-07 |
 | **Hard deadline** | Final project due **Fri 2026-12-11** (last day of classes) |
 | **Source brief** | [`ASL_Glasses_PRD_Brief.md`](./ASL_Glasses_PRD_Brief.md) |
@@ -313,7 +313,9 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 | Q3 | Confirm O1/O2/O3 target numbers. **O1 confirmed and met** (see the decision log); O2/O3 pending E2/E3 and the latency trials | Author | After E2/E3 |
 | Q4 | Glasses test-set size (§8.2) and which contacts can participate | Author | Nov 22 |
 | Q5 | Confirm Kaggle ISLR data-use terms allow academic training use | Author | Before using Kaggle data for training |
-| Q6 | Does the community DAT wrapper deliver raw frames to JS on iOS with HSTN? **Partly answered (W2 source review):** v2.2.0 passes only frame metadata to JS. Images arrive only through `capturePhoto`, so the app captures photos in a loop. Still to measure on the hardware spike: photo-loop fps, and whether TTS audio plays through the glasses (R7) | Author (hardware spike) | Before W3 mobile work |
+| Q6 | Does the community DAT wrapper deliver raw frames to JS on iOS with HSTN? **Answered (glasses spike, 2026-11-14):** not natively (photo loop ~1 fps). A small `patch-package` patch exports stream frames at ~14 fps, and R7 passes. See the decision log | Author (hardware spike) | Done |
+| Q7 | Which model is served for E4 and the demo? `transformer-hpl-vidaug-v1` beats `transformer-hpl-v1` on every condition, and the Kaggle-ISLR-1st architecture fine-tuned from its (consented, MIT) Kaggle weights beats both (`docs/results/retrain/summary.md`). It is currently labeled comparison-only, and serving it also depends on Q5 | Author + ML teammate | Before E4 |
+| Q8 | Does the IRB question (Q2) need to cover the ML teammate as study personnel if he records or handles glasses test data? | Author → Dr. Zhou | With Q2 |
 
 **Decided (2026-11-07)**
 - Glasses: Oakley Meta HSTN (00TM). DAT lists HSTN as supported.
@@ -331,4 +333,8 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 - External baselines (2026-11-08): evaluate pre-trained models locally on the same ASL Citizen test clips, restricted to the signs each model shares with our vocabulary. Kaggle ISLR 1st place (`model.tflite`, MIT; consented data), ASL Citizen's released I3D/ST-GCN (MIT; consented), and, as an author-approved exception, WLASL-trained OpenHands ST-GCN/SL-GCN and WLASL I3D (labeled as such). Comparison only: these never train, initialize, or tune a served model. Video models (I3D) are run on clean and `glasses_like` only.
 - Retrained baselines (2026-11-08, author decision): to separate architecture from training data, each baseline architecture is also trained on the same ASL Citizen train split and video augmentation as `transformer-hpl-vidaug-v1`, both from scratch and fine-tuned from its published weights. Fine-tuning from WLASL-trained weights is an author-approved exception; those results are labeled WLASL-initialized and the models are never served.
 - E2 (2026-11-08, `docs/results/e2/`): `glasses_like` costs ~22 points top-1 for both models, far more than any single factor. Temperature scaling did not close the τ gap, so τ is now picked on val for **95%** precision (about 93% on test signers).
+- Glasses spike (2026-11-13/14, `mobile/docs/glasses-spike.md`), **answers Q6**: the photo loop gave ~1 fps, so the wrapper is patched (`patch-package`) to export stream frames to JS. That gives ~14 fps at `low`/15 fps; `medium` or 30 fps did not help (~6 and ~13 fps), consistent with a bandwidth-limited Bluetooth link. R7 passes: speech plays through the glasses. Sessions must wait for `started` before the camera is attached. A failed stream drops its session. Folded glasses are detected from the device's hinge state.
+- Capture window (2026-11-14): Settings offers 2.5 s (FR2 default) or 5.5 s. Comparisons use one setting per batch, because the window length is not recorded per trial.
+- **Frame shape (2026-11-14, `docs/results/aspect/`)**: MediaPipe x/y are per-axis fractions, so the glasses' portrait frames squash vertical geometry ~2.4× relative to ASL Citizen's 640×480 (99.6% of train clips). Re-distorting 4:3 test clips to 360×640 geometry costs −35.7 points top-1 (`transformer-hpl-v1`) and −30.7 (`vidaug`). `correct_aspect` (`ASL_ASPECT_REF=4:3`) rescales y from each frame's real size. It has no free parameter and leaves 4:3 input unchanged. **Decided:** it is on by default for serving, and glasses results are reported with and without it. The `glasses_like` preset and vidaug training kept landscape geometry, so E2/E3 understate the real gap. A portrait-geometry condition and aspect-correct training are on the ML backlog (`docs/ML_GUIDE.md`).
+- Team (2026-11-14): an ML teammate joined. Ownership is shared, and work goes through branches and pull requests (AGENTS.md). Other datasets and models are open to him, provided the license allows the use and the signers consented. Each new dataset is logged here before training on it.
 - Landmarks: MediaPipe 0.10.21 with the legacy `solutions.holistic` API (Python 3.12). The server will reuse one warm Holistic instance instead of creating one per request, because per-request setup cost about 0.3 s against the O3 latency budget (planned for W3).

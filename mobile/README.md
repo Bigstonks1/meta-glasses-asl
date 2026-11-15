@@ -11,7 +11,7 @@ src/features/   recognize flow, tts, settings, health, telemetry, latency trials
 src/ui/         design tokens
 e2e/            Playwright tests on the web build (mock source only); fixtures/models for the real-backend suite
 .maestro/       Maestro flows for the Android emulator (mock source); real-backend/ needs the FastAPI server
-docs/           glasses-spike.md: the one-iOS-build plan for the glasses
+docs/           glasses-spike.md: glasses setup, spike results and measurements
 ```
 
 ## Commands

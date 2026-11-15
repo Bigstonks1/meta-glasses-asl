@@ -3,7 +3,68 @@
 Goal: with **one** `eas build`, find out whether Oakley Meta HSTN frames reach the
 recognize flow (PRD R1) and whether TTS plays through the glasses while the DAT
 camera session is open (R7). Everything below is for the author to run; agents
-never trigger EAS builds.
+never trigger EAS builds. **Status: done; see Results.**
+
+## Results (2026-11-13/14, iPhone + Oakley Meta HSTN)
+
+**Outcome: the glasses work end to end.** Frames reach the server at ~14 fps and speech plays
+through the glasses (R7). It took Plan B plus a handful of session fixes. The rest of this file,
+from "What we know before building", is the original plan, kept for the record.
+
+| Setting | Frames / rate |
+|---|---|
+| Photo loop (`capturePhoto`) | ~1 fps (2 frames per window): too slow |
+| Stream export, `low`, 15 fps (wrapper's old 15/s export cap) | ~9 fps |
+| Stream export, HEVC | 5.3 fps |
+| Stream export, `low`, 15 fps, after the cap fix (**current**) | 36 frames per window, 14.2 fps |
+| Stream export, `low`, 30 fps requested | 13.1 fps |
+| Stream export, `medium` | 6.4 fps |
+
+Higher resolution and frame rate make it slower, which suggests the link is bandwidth-limited:
+DAT streams over Bluetooth through ExternalAccessory, and adding the Bonjour key did not move it
+to Wi-Fi. We stay on `low`/15 with the raw codec.
+
+What changed (all in `mobile/`, merged to `main` 2026-11-14):
+
+- **Plan B patch** (`patches/@chrisgocode+expo-meta-wearables-dat+2.2.0.patch`, applied by
+  `postinstall`): `setFrameExport(enabled)`. While it is on, each stream frame is scaled to
+  ≤ 640 px, JPEG q0.7, written to the temp dir (up to 30/s), and `onVideoFrame` carries its
+  `filePath`. The app deletes the files after upload.
+- **Session fixes:** create the session for the connected device by its identifier (the auto
+  selector reported "no eligible device"). Wait for `onDeviceSessionStateChange` `started` before
+  `addCameraToSession` (otherwise "camera capability unavailable for session"). Drop a session
+  after a stream error (otherwise the next window reuses a broken one).
+- The window opens at the **first exported frame**, not at the tap. Until then the app shows
+  "Starting the camera… get ready to sign."
+- `GlassesPreview`: the wrapper's native `EMWDATStreamView`, live while listening.
+- **Folded glasses:** the SDK's `hingesClosed` error only fires on a live stream, so the app
+  also checks the device's `hingeState` before the window and after a failed start.
+- Capture window setting: 2.5 s (FR2 default) or 5.5 s.
+- iOS phone camera `pictureSize="640x480"` (fixed "Only N frames were captured").
+- `app.json`: `NSBonjourServices`, `ITSAppUsesNonExemptEncryption: false`;
+  `expo-build-properties` sets Android `minSdkVersion` 31.
+
+Checklist results:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Connect glasses ends with `Ready: ...` | yes |
+| 2 | Capture LED on during the window, off after | yes |
+| 4 | Result screen (not "Only N frames") | yes, after the fixes above |
+| 5 | Frames and fps | 36 frames, 14.2 fps (`low`/15) |
+| 7 | R7: speech in the glasses' speakers | glasses |
+| 8 | Folded glasses message | yes, after the hinge-state check |
+
+Things to know:
+
+- **Open the GlassSign dev build, not Expo Go.** Scanning Metro's QR code with the iPhone camera
+  can open Expo Go, which has no DAT module and shows "The glasses camera is not part of this
+  build".
+- **Frames are portrait.** The models were trained on 640×480 landscape video, and MediaPipe
+  coordinates are per-axis fractions, so run the server with `ASL_ASPECT_REF=4:3`
+  (`docs/ML_GUIDE.md`, `docs/results/aspect/`).
+- The server's `ASL_DEBUG_VIEW=1` window shows the uploaded frames, landmarks, and the exact
+  model input for each request.
 
 ## What we know before building
 
