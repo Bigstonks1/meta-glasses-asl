@@ -79,6 +79,33 @@ def shoulder_frame(left: np.ndarray, right: np.ndarray) -> tuple[np.ndarray, flo
     return center, width
 
 
+def parse_aspect(spec: str) -> float:
+    """'4:3' or '640x480' -> width / height."""
+    for sep in (":", "x"):
+        if sep in spec:
+            w, h = (float(v) for v in spec.split(sep))
+            if w > 0 and h > 0:
+                return w / h
+    raise ValueError(f"aspect must look like 4:3 or 640x480, got {spec!r}")
+
+
+def correct_aspect(lm: Landmarks, width: int, height: int, ref_aspect: float) -> Landmarks:
+    """Give landmarks from a width x height frame the geometry of a ref_aspect (w/h) frame.
+
+    MediaPipe x and y are fractions of the frame's width and height, so the frame shape
+    distorts the geometry: a unit of y spans `height` px, a unit of x spans `width` px.
+    Scaling y by ref_aspect * height / width removes that difference (1 for a 640x480 frame
+    against 4:3, 2.37 for a 360x640 portrait frame). Shoulder normalization is
+    translation-invariant, so scaling about y = 0 is fine. z is left alone (models use x, y).
+    """
+    k = ref_aspect * height / width
+    if abs(k - 1) < 1e-9:
+        return lm
+    xyz = lm.xyz.copy()
+    xyz[..., 1] *= k
+    return Landmarks(xyz=xyz, pose_visibility=lm.pose_visibility, t_ms=lm.t_ms)
+
+
 def resample(x: np.ndarray, num_frames: int) -> np.ndarray:
     """Nearest-index resampling along time to exactly num_frames (up- or down-sampling)."""
     idx = np.linspace(0, len(x) - 1, num_frames).round().astype(int)

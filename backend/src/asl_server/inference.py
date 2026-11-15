@@ -20,7 +20,7 @@ from PIL import Image, ImageStat
 
 from asl_ml import holistic, landmarks
 from asl_ml.landmarks import Landmarks, part_slice
-from asl_ml.preprocess import KeypointSet, load_keypoint_set, preprocess
+from asl_ml.preprocess import KeypointSet, correct_aspect, load_keypoint_set, preprocess
 from asl_server.artifact import ModelArtifact
 from asl_server.schemas import LandmarkFrame, Prediction, RecognitionResult, StageTimings
 
@@ -169,11 +169,17 @@ def _ms(start: float) -> float:
 
 class RecognitionService:
     def __init__(
-        self, artifact: ModelArtifact, classifier: Classifier, extractor: LandmarkExtractor
+        self,
+        artifact: ModelArtifact,
+        classifier: Classifier,
+        extractor: LandmarkExtractor,
+        aspect_ref: float | None = None,
     ):
         self.artifact = artifact
         self.classifier = classifier
         self.extractor = extractor
+        # Frame shape the model was trained on (w/h); None = no correction (ASL_ASPECT_REF).
+        self.aspect_ref = aspect_ref
 
     def recognize_frames(
         self, blobs: list[bytes], timestamps_ms: list[int], top_k: int
@@ -185,7 +191,13 @@ class RecognitionService:
         t1 = time.perf_counter()
         lm = self.extractor.extract(images, timestamps_ms)
         landmarks_ms = _ms(t1)
-        result, x = self._classify(lm, top_k, t0, decode_ms, landmarks_ms)
+        model_lm = lm
+        if self.aspect_ref is not None and images:
+            w, h = images[0].size  # the app sends one size per window
+            model_lm = correct_aspect(lm, w, h, self.aspect_ref)
+        # The trace keeps the uncorrected landmarks (they overlay the frames) and the
+        # corrected model input.
+        result, x = self._classify(model_lm, top_k, t0, decode_ms, landmarks_ms)
         return result, Trace(images, lm, x)
 
     def recognize_landmarks(self, frames: list[LandmarkFrame], top_k: int) -> RecognitionResult:

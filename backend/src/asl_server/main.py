@@ -13,6 +13,10 @@ Env:
                      localhost/127.0.0.1:8091). "*" allows any origin; empty disables CORS.
   ASL_DEBUG_VIEW     1 -> dev-only OpenCV window showing what the model received for the latest
                      frames request (asl_server.debug_view). In memory only. Off by default.
+  ASL_ASPECT_REF     frame shape the model was trained on, e.g. 4:3 (ASL Citizen: 99.6% of
+                     train clips are 640x480). If set, /v1/recognize/frames rescales landmark y
+                     so frames of any shape match it (asl_ml.preprocess.correct_aspect).
+                     Unset -> no correction. Not applied to /v1/recognize/landmarks.
 """
 
 import json
@@ -34,6 +38,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
 
+from asl_ml.preprocess import parse_aspect
 from asl_server import API_VERSION
 from asl_server.artifact import load_artifact
 from asl_server.debug_view import DebugPayload, DebugViewer
@@ -97,6 +102,7 @@ def create_app(
     cors_origins: str | None = None,
     timings_log: str | Path | None = None,
     debug_viewer: DebugViewer | None = None,
+    aspect_ref: str | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
@@ -116,12 +122,21 @@ def create_app(
         cors_origins = os.environ.get("ASL_CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
     origins = [o.strip() for o in cors_origins.split(",") if o.strip()]
 
+    aspect_ref = aspect_ref if aspect_ref is not None else os.environ.get("ASL_ASPECT_REF", "")
+    aspect = parse_aspect(aspect_ref) if aspect_ref.strip() else None
+
     service: RecognitionService | None = None
     if model_dir:
         artifact = load_artifact(model_dir)
-        service = RecognitionService(artifact, load_classifier(artifact), EXTRACTORS[landmarks]())
+        service = RecognitionService(
+            artifact, load_classifier(artifact), EXTRACTORS[landmarks](), aspect_ref=aspect
+        )
         log.info(
-            "loaded model %s from %s (landmarks: %s)", artifact.info.model_id, model_dir, landmarks
+            "loaded model %s from %s (landmarks: %s, aspect correction: %s)",
+            artifact.info.model_id,
+            model_dir,
+            landmarks,
+            aspect_ref or "off",
         )
     else:
         log.warning("ASL_MODEL_DIR not set: recognition endpoints will return 503")
