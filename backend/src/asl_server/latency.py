@@ -1,12 +1,15 @@
 """Latency report (PRD §6, §10.1): client telemetry joined with server stage timings.
 
     uv run python -m asl_server.latency [--telemetry data/telemetry/latency.jsonl] \\
-        [--server-timings data/telemetry/server_timings.jsonl] [--source glasses] [--out FILE.md]
+        [--server-timings data/telemetry/server_timings.jsonl] [--source glasses] \
+        [--mode push|stream] [--out FILE.md]
 
 Reads the JSONL written by POST /v1/telemetry/latency (ASL_TELEMETRY_LOG) and the per-request
 server timings (ASL_SERVER_TIMINGS_LOG), joins them on request_id, and prints a markdown table
 with the median and p90 of the headline metric, tts_start - capture_end (O3: median <= 1.5 s),
 and of each stage. Reports without tts_start (TTS skipped) count only for the other stages.
+--mode (default push) keeps push-to-recognize and always-on (FR12) reports apart; reports
+written before the field existed count as push.
 """
 
 import argparse
@@ -59,13 +62,19 @@ def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in lines if line.strip()]
 
 
-def report(client: list[dict], server: list[dict], source: str | None = None) -> str:
+def report(
+    client: list[dict], server: list[dict], source: str | None = None, mode: str = "push"
+) -> str:
     by_id = {s["request_id"]: s for s in server}
-    client = [c for c in client if source is None or c.get("source") == source]
+    client = [
+        c
+        for c in client
+        if (source is None or c.get("source") == source) and c.get("mode", "push") == mode
+    ]
     matched = sum(c["request_id"] in by_id for c in client)
     lines = [
-        f"Latency over {len(client)} recognitions"
-        + (f" (source = {source})" if source else "")
+        f"Latency over {len(client)} recognitions (mode = {mode}"
+        + (f", source = {source})" if source else ")")
         + f"; {matched} matched to server timings. Times in ms.",
         "",
         "| Stage | n | Median | p90 |",
@@ -95,12 +104,13 @@ def main(argv=None) -> None:
         help="default: ASL_SERVER_TIMINGS_LOG, else server_timings.jsonl next to --telemetry",
     )
     p.add_argument("--source", default=None, help="only glasses | phone_camera | mock")
+    p.add_argument("--mode", default="push", choices=["push", "stream"])
     p.add_argument("--out", type=Path, default=None, help="also write the table to this file")
     a = p.parse_args(argv)
     server_path = (
         Path(a.server_timings) if a.server_timings else a.telemetry.parent / "server_timings.jsonl"
     )
-    md = report(read_jsonl(a.telemetry), read_jsonl(server_path), a.source)
+    md = report(read_jsonl(a.telemetry), read_jsonl(server_path), a.source, a.mode)
     print(md, end="")
     if a.out:
         a.out.write_text(md, encoding="utf-8")

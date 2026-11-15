@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "GlassSign API (local)",
-    "description": "Requests and tests for contracts/openapi.yaml v1.1.1 against the local FastAPI server (any model artifact; MediaPipe or stub landmarks).\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.\n\nThe 'Bad API key (401)' request is skipped unless the environment's `apiKey` is set; start the server with the same `ASL_API_KEY` to exercise it.",
+    "description": "Requests and tests for contracts/openapi.yaml v1.2.0 against the local FastAPI server (any model artifact; MediaPipe or stub landmarks).\n\nRun with the `local` environment. The frames requests upload synthetic JPEGs from `backend/postman/frames/`; set Postman's working directory to `backend/postman` (or re-select the files) when running from the app.\n\nThe 'Bad API key (401)' request is skipped unless the environment's `apiKey` is set; start the server with the same `ASL_API_KEY` to exercise it.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -37,7 +37,7 @@
               "const b = pm.response.json();",
               "pm.test(\"status enum\", () => pm.expect(b.status).to.be.oneOf([\"ok\", \"degraded\"]));",
               "pm.test(\"model_loaded is boolean\", () => pm.expect(b.model_loaded).to.be.a(\"boolean\"));",
-              "pm.test(\"api_version is 1.1.1\", () => pm.expect(b.api_version).to.eql(\"1.1.1\"));",
+              "pm.test(\"api_version is 1.2.0\", () => pm.expect(b.api_version).to.eql(\"1.2.0\"));",
               "pm.test(\"CORS allows the Expo web origin\", () => pm.expect(pm.response.headers.get(\"Access-Control-Allow-Origin\")).to.eql(pm.collectionVariables.get(\"webOrigin\")));"
             ]
           }
@@ -679,6 +679,236 @@
       }
     },
     {
+      "name": "Start stream session (stretch)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+              "const schema = {\"type\": \"object\", \"required\": [\"session_id\", \"model_id\", \"idle_timeout_s\", \"max_session_s\", \"max_chunk_frames\", \"recommended_chunk_ms\"], \"properties\": {\"session_id\": {\"type\": \"string\"}, \"client_session_id\": {\"type\": \"string\"}, \"model_id\": {\"type\": \"string\"}, \"idle_timeout_s\": {\"type\": \"integer\", \"minimum\": 1}, \"max_session_s\": {\"type\": \"integer\", \"minimum\": 1}, \"max_chunk_frames\": {\"type\": \"integer\", \"minimum\": 1}, \"recommended_chunk_ms\": {\"type\": \"integer\", \"minimum\": 1}}};",
+              "pm.test(\"body is a StreamSession\", () => pm.response.to.have.jsonSchema(schema));",
+              "const b = pm.response.json();",
+              "pm.test(\"client_session_id echoed\", () => pm.expect(b.client_session_id).to.eql(\"postman-stream\"));",
+              "pm.test(\"chunk limit fits the 10-frame chunk below\", () => pm.expect(b.max_chunk_frames).to.be.at.least(10));",
+              "pm.collectionVariables.set(\"sessionId\", b.session_id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/sessions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "sessions"
+          ]
+        },
+        "description": "FR12 always-on listening: create a session. Stores session_id for the next requests.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"client_session_id\": \"postman-stream\",\n  \"source\": \"mock\",\n  \"fps\": 15,\n  \"top_k\": 3\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Stream chunk (stretch)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const schema = {\"type\": \"object\", \"required\": [\"session_id\", \"request_id\", \"segments\", \"signing\", \"model_id\", \"timings\"], \"properties\": {\"session_id\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}, \"seq\": {\"type\": \"integer\", \"minimum\": 0}, \"segments\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"segment_id\", \"start_ms\", \"end_ms\", \"status\", \"predictions\", \"speak_text\"], \"properties\": {\"segment_id\": {\"type\": \"string\"}, \"start_ms\": {\"type\": \"integer\", \"minimum\": 0}, \"end_ms\": {\"type\": \"integer\", \"minimum\": 0}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10}, \"speak_text\": {\"type\": \"string\"}}}}, \"signing\": {\"type\": \"boolean\"}, \"hands_in_view\": {\"type\": \"boolean\"}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"]}}};",
+              "pm.test(\"body is a StreamChunkResult\", () => pm.response.to.have.jsonSchema(schema));",
+              "const b = pm.response.json();",
+              "pm.test(\"session and seq echoed\", () => { pm.expect(b.session_id).to.eql(pm.collectionVariables.get(\"sessionId\")); pm.expect(b.seq).to.eql(0); pm.expect(b.client_request_id).to.eql(\"postman-chunk-0\"); });",
+              "pm.test(\"each segment's speak_text follows its status\", () => b.segments.forEach(s => {",
+              "  pm.expect(s.speak_text).to.eql(s.status === \"recognized\" ? s.predictions[0].english : \"Sorry, I didn't catch that.\");",
+              "  pm.expect(s.end_ms).to.be.at.least(s.start_ms);",
+              "}));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/sessions/{{sessionId}}/frames",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "sessions",
+            "{{sessionId}}",
+            "frames"
+          ]
+        },
+        "description": "Chunk seq 0: 10 synthetic solid-orange JPEGs, t_ms 0..594. Solid frames have no motion, so no sign is expected (with MediaPipe they have no hands at all).",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "meta",
+              "type": "text",
+              "value": "{\"seq\": 0, \"fps\": 15, \"frame_timestamps_ms\": [0, 66, 132, 198, 264, 330, 396, 462, 528, 594], \"client_request_id\": \"postman-chunk-0\"}",
+              "contentType": "application/json"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "End stream session (stretch)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+              "const schema = {\"type\": \"object\", \"required\": [\"session_id\", \"request_id\", \"segments\", \"signing\", \"model_id\", \"timings\"], \"properties\": {\"session_id\": {\"type\": \"string\"}, \"request_id\": {\"type\": \"string\"}, \"seq\": {\"type\": \"integer\", \"minimum\": 0}, \"segments\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"segment_id\", \"start_ms\", \"end_ms\", \"status\", \"predictions\", \"speak_text\"], \"properties\": {\"segment_id\": {\"type\": \"string\"}, \"start_ms\": {\"type\": \"integer\", \"minimum\": 0}, \"end_ms\": {\"type\": \"integer\", \"minimum\": 0}, \"status\": {\"enum\": [\"recognized\", \"low_confidence\"]}, \"predictions\": {\"type\": \"array\", \"maxItems\": 10}, \"speak_text\": {\"type\": \"string\"}}}}, \"signing\": {\"type\": \"boolean\"}, \"hands_in_view\": {\"type\": \"boolean\"}, \"model_id\": {\"type\": \"string\"}, \"timings\": {\"type\": \"object\", \"required\": [\"total_server_ms\"]}}};",
+              "pm.test(\"body is a StreamChunkResult\", () => pm.response.to.have.jsonSchema(schema));",
+              "const b = pm.response.json();",
+              "pm.test(\"not signing after the end\", () => pm.expect(b.signing).to.eql(false));",
+              "pm.test(\"each segment's speak_text follows its status\", () => b.segments.forEach(s => {",
+              "  pm.expect(s.speak_text).to.eql(s.status === \"recognized\" ? s.predictions[0].english : \"Sorry, I didn't catch that.\");",
+              "  pm.expect(s.end_ms).to.be.at.least(s.start_ms);",
+              "}));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/sessions/{{sessionId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "sessions",
+            "{{sessionId}}"
+          ]
+        },
+        "description": "Stop listening: finalizes a sign in progress (if any) and drops the session's buffer."
+      }
+    },
+    {
+      "name": "Stream chunk - ended session (404)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 404\", () => pm.response.to.have.status(404));",
+              "pm.test(\"code is session_not_found\", () => pm.expect(pm.response.json().code).to.eql(\"session_not_found\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/sessions/{{sessionId}}/frames",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "sessions",
+            "{{sessionId}}",
+            "frames"
+          ]
+        },
+        "description": "The session ended above, so its chunks are rejected.",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "meta",
+              "type": "text",
+              "value": "{\"seq\": 1, \"fps\": 15, \"frame_timestamps_ms\": [660]}",
+              "contentType": "application/json"
+            },
+            {
+              "key": "frames",
+              "type": "file",
+              "src": "frames/orange.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
       "name": "Compose sentence (stretch, 501)",
       "event": [
         {
@@ -831,6 +1061,10 @@
     {
       "key": "webOrigin",
       "value": "http://localhost:8091"
+    },
+    {
+      "key": "sessionId",
+      "value": ""
     }
   ]
 }

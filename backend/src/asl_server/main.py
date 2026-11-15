@@ -20,6 +20,8 @@ Env:
   ASL_LANDMARK_STORE directory for the glasses test set. If set, frames requests with
                      store_landmarks: true have their raw landmarks (never frames) saved there
                      (asl_server.landmark_store). Unset -> such requests are answered, not stored.
+                     Never applies to stream sessions.
+  ASL_STREAM_*, ASL_SEGMENTER_CONFIG  stream-session limits and segmenter YAML (asl_server.stream).
 """
 
 import json
@@ -55,8 +57,13 @@ from asl_server.schemas import (
     LatencyReport,
     ModelInfo,
     RecognitionResult,
+    StreamChunkMeta,
+    StreamChunkResult,
+    StreamSession,
+    StreamSessionRequest,
     Vocabulary,
 )
+from asl_server.stream import SessionManager, SessionNotFound, StreamSettings
 
 log = logging.getLogger("asl_server")
 
@@ -86,9 +93,9 @@ def _error(request: Request, status: int, code: ErrorCode, message: str) -> JSON
     return JSONResponse(body, status_code=status)
 
 
-def _json(model) -> JSONResponse:
+def _json(model, status_code: int = 200) -> JSONResponse:
     # Optional fields are omitted rather than sent as null (the contract doesn't allow null).
-    return JSONResponse(model.model_dump(mode="json", exclude_none=True))
+    return JSONResponse(model.model_dump(mode="json", exclude_none=True), status_code=status_code)
 
 
 def _validation_message(errors) -> str:
@@ -108,6 +115,7 @@ def create_app(
     debug_viewer: DebugViewer | None = None,
     aspect_ref: str | None = None,
     landmark_store: str | Path | None = None,
+    stream_settings: StreamSettings | None = None,
 ) -> FastAPI:
     model_dir = model_dir if model_dir is not None else os.environ.get("ASL_MODEL_DIR")
     api_key = api_key if api_key is not None else os.environ.get("ASL_API_KEY")
@@ -158,8 +166,20 @@ def create_app(
         debug_viewer.start()
         log.warning("ASL_DEBUG_VIEW: dev debug window on (in memory only)")
 
+    stream_settings = stream_settings or StreamSettings.from_env()
+    sessions = (
+        SessionManager(
+            service,
+            stream_settings,
+            on_chunk=debug_viewer.submit_stream if debug_viewer is not None else None,
+        )
+        if service is not None
+        else None
+    )
+
     app = FastAPI(title="GlassSign Recognition API", version=API_VERSION)
     app.state.debug_viewer = debug_viewer
+    app.state.sessions = sessions
 
     def require_model() -> RecognitionService:
         if service is None:
@@ -182,7 +202,7 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_methods=["GET", "POST"],
+            allow_methods=["GET", "POST", "DELETE"],
             allow_headers=["Content-Type", "X-API-Key"],
         )
 
@@ -313,27 +333,135 @@ def create_app(
             f.write(line + "\n")
         return Response(status_code=204)
 
+    # --- stream sessions (FR12) -----------------------------------------------------------
+
+    def require_sessions() -> SessionManager:
+        require_model()
+        assert sessions is not None
+        return sessions
+
+    def session_not_found(e: SessionNotFound) -> APIError:
+        return APIError(404, "session_not_found", "Unknown session, or it ended or timed out")
+
+    def _chunk_result(request, session_id, outcome, seq=None, client_request_id=None):
+        result = StreamChunkResult(
+            session_id=session_id,
+            request_id=request.state.request_id,
+            client_request_id=client_request_id,
+            seq=seq,
+            segments=outcome.segments,
+            signing=outcome.signing,
+            hands_in_view=outcome.hands_in_view,
+            model_id=service.artifact.info.model_id,
+            timings=outcome.timings,
+        )
+        _log_timings(request, client_request_id, "stream", result.timings)
+        log.info(
+            "stream %s seq=%s segments=%s signing=%s timings=%s",
+            session_id,
+            seq,
+            [(g.segment_id, g.status, g.speak_text) for g in result.segments],
+            result.signing,
+            result.timings.model_dump(exclude_none=True),
+        )
+        return _json(result)
+
+    @app.post("/v1/sessions", response_model=StreamSession, status_code=201)
+    def create_stream_session(body: StreamSessionRequest):
+        mgr = require_sessions()
+        s = mgr.create(body)
+        cfg = mgr.settings
+        log.info("stream session %s started (source=%s)", s.session_id, body.source)
+        return _json(
+            StreamSession(
+                session_id=s.session_id,
+                client_session_id=body.client_session_id,
+                model_id=service.artifact.info.model_id,
+                idle_timeout_s=cfg.idle_timeout_s,
+                max_session_s=cfg.max_session_s,
+                max_chunk_frames=cfg.max_chunk_frames,
+                recommended_chunk_ms=cfg.recommended_chunk_ms,
+            ),
+            status_code=201,
+        )
+
+    @app.post("/v1/sessions/{session_id}/frames", response_model=StreamChunkResult)
+    async def post_stream_chunk(request: Request, session_id: str):
+        mgr = require_sessions()
+        try:
+            session = mgr.get(session_id)
+        except SessionNotFound as e:
+            raise session_not_found(e) from e
+        max_frames = mgr.settings.max_chunk_frames
+        try:
+            form = await request.form(max_files=max_frames + 1, max_part_size=MAX_BODY_BYTES)
+        except StarletteHTTPException as e:
+            if "files" in str(e.detail).lower():
+                raise APIError(413, "payload_too_large", f"At most {max_frames} frames") from e
+            raise APIError(400, "bad_request", f"Invalid multipart body: {e.detail}") from e
+        raw_meta = form.get("meta")
+        if raw_meta is None:
+            raise APIError(400, "bad_request", "Missing 'meta' part")
+        if isinstance(raw_meta, UploadFile):
+            raw_meta = (await raw_meta.read()).decode("utf-8", errors="replace")
+        try:
+            meta = StreamChunkMeta.model_validate(json.loads(raw_meta))
+        except json.JSONDecodeError as e:
+            raise APIError(400, "bad_request", f"meta is not valid JSON: {e}") from e
+        except ValidationError as e:
+            raise APIError(400, "bad_request", "meta." + _validation_message(e.errors())) from e
+        parts = form.getlist("frames")
+        if len(parts) > max_frames:
+            raise APIError(413, "payload_too_large", f"At most {max_frames} frames")
+        if not parts:
+            raise APIError(400, "bad_request", "Need at least 1 frame")
+        if not all(isinstance(p, UploadFile) for p in parts):
+            raise APIError(400, "bad_request", "Each 'frames' part must be a JPEG file")
+        if len(meta.frame_timestamps_ms) != len(parts):
+            raise APIError(400, "bad_request", "frame_timestamps_ms length != number of frames")
+        blobs = [await p.read() for p in parts]
+        try:
+            outcome = await run_in_threadpool(
+                mgr.process_chunk, session, meta.seq, blobs, meta.frame_timestamps_ms
+            )
+        except ValueError as e:
+            raise APIError(400, "bad_request", str(e)) from e
+        return _chunk_result(request, session_id, outcome, meta.seq, meta.client_request_id)
+
+    @app.delete("/v1/sessions/{session_id}", response_model=StreamChunkResult)
+    def end_stream_session(request: Request, session_id: str):
+        mgr = require_sessions()
+        try:
+            outcome = mgr.end(session_id)
+        except SessionNotFound as e:
+            raise session_not_found(e) from e
+        log.info("stream session %s ended", session_id)
+        return _chunk_result(request, session_id, outcome)
+
     @app.post("/v1/sentence")
     def compose_sentence():
         raise APIError(501, "not_implemented", "Sentence composition is a stretch goal")
 
-    def _finish(request: Request, result: RecognitionResult, client_request_id: str | None):
-        result = result.model_copy(
-            update={"request_id": request.state.request_id, "client_request_id": client_request_id}
-        )
+    def _log_timings(request: Request, client_request_id: str | None, status: str, timings):
         record = {
-            "request_id": result.request_id,
+            "request_id": request.state.request_id,
             "client_request_id": client_request_id,
             "ts_ms_epoch": round(time.time() * 1000),
             "path": request.url.path,
-            "status": result.status,
-            "model_id": result.model_id,
-            **result.timings.model_dump(exclude_none=True),
+            "status": status,
+            "model_id": service.artifact.info.model_id if service else None,
+            **timings.model_dump(exclude_none=True),
         }
         with timings_lock:
             timings_log.parent.mkdir(parents=True, exist_ok=True)
             with timings_log.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record) + "\n")
+
+    def _finish(request: Request, result: RecognitionResult, client_request_id: str | None):
+        result = result.model_copy(
+            update={"request_id": request.state.request_id, "client_request_id": client_request_id}
+        )
+        _log_timings(request, client_request_id, result.status, result.timings)
         log.info(
             "recognize %s status=%s timings=%s",
             result.request_id,
