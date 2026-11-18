@@ -39,8 +39,8 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
   const health = useHealth(client);
   const cameraRef = useRef<CameraView>(null);
   const getSource = useCallback(
-    () => createSource(settings.source, () => cameraRef.current, settings.mockSet),
-    [settings.source, settings.mockSet],
+    () => createSource(settings.source, () => cameraRef.current, settings.mockSet, settings.glassesResolution),
+    [settings.source, settings.mockSet, settings.glassesResolution],
   );
   const { state, toggle } = useRecognize(client, getSource, sessionId, {
     network: settings.network,

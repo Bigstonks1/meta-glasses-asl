@@ -48,6 +48,19 @@ export const SOURCE_LABELS: Record<FrameSourceKind, string> = {
   mock: 'Sample frames',
 };
 
+/**
+ * Glasses camera stream presets (Meta DAT: low 360x640, medium 504x896, high 720x1280). Over
+ * Bluetooth, higher presets cost frame rate (glasses-spike.md: low 14.2 fps, medium 6.4 fps);
+ * Wi-Fi streaming needs the Hotspot Configuration entitlement.
+ */
+export type GlassesResolution = 'low' | 'medium' | 'high';
+
+export const GLASSES_RESOLUTIONS: Record<GlassesResolution, { label: string; size: string }> = {
+  low: { label: 'Low', size: '360×640' },
+  medium: { label: 'Medium', size: '504×896' },
+  high: { label: 'High', size: '720×1280' },
+};
+
 export const TARGET_FPS = 15;
 export const MAX_LONG_SIDE = 640;
 export const JPEG_QUALITY = 0.7;

@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 
 import type { LatencyReport } from '../../api/client';
 import type { MockSet } from '../../sources/mock';
-import type { FrameSourceKind } from '../../sources/types';
+import type { FrameSourceKind, GlassesResolution } from '../../sources/types';
 
 export type Settings = {
   serverUrl: string;
@@ -11,6 +11,8 @@ export type Settings = {
   source: FrameSourceKind;
   /** Which bundled clip the mock source replays. */
   mockSet: MockSet;
+  /** Glasses camera stream preset; low is the measured default (14 fps over Bluetooth). */
+  glassesResolution: GlassesResolution;
   /** How the phone reaches the server; labels latency telemetry (set on the Trials screen). */
   network: NonNullable<LatencyReport['network']>;
   /** Longest capture window in ms (FR2 default 2.5 s; a tap ends it early). */
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
   source: 'mock',
   mockSet: 'hands',
+  glassesResolution: 'low',
   network: 'unknown',
   windowMs: WINDOW_CHOICES_MS[0],
   storeLandmarks: false,
