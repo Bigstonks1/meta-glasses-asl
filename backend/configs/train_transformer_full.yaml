@@ -24,7 +24,7 @@ train:
   weight_decay: 0.05
   label_smoothing: 0.1
   amp: true
-  num_workers: 0
+  num_workers: 2  # 0 took ~270 s/epoch here (input-bound); 2 measured ~12 s
 augment:
   rotation_deg: 6
   shear: 0.1
