@@ -176,6 +176,27 @@ def test_compose_no_hands_has_no_model_input(tmp_path):
     assert img.shape[0] == debug_view.PANE + debug_view.TEXT_H
 
 
+def test_compose_draws_frames_at_native_size(tmp_path):
+    import io
+
+    from PIL import Image
+
+    from asl_ml.view import connections
+
+    buf = io.BytesIO()
+    Image.new("RGB", (720, 1280), (0, 0, 0)).save(buf, format="JPEG", quality=70)
+    files = [*meta_part().items()] + [
+        ("frames", (f"f{i}.jpg", buf.getvalue(), "image/jpeg")) for i in range(12)
+    ]
+    viewer = RecordingViewer()
+    c = app(tmp_path, debug_viewer=viewer)
+    assert c.post("/v1/recognize/frames", files=files).status_code == 200
+    p = viewer.payloads[-1][0]
+    assert debug_view.frame_size(p.trace.images) == "720x1280"
+    img = debug_view.compose(p, 0, connections())
+    assert img.shape[:2] == (1280 + debug_view.TEXT_H, 720 + 1280)  # frames 1:1, model pane square
+
+
 def test_nothing_written_to_disk(tmp_path, monkeypatch):
     work, tmp = tmp_path / "cwd", tmp_path / "tmp"
     work.mkdir(), tmp.mkdir()

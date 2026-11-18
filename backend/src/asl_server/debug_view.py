@@ -41,7 +41,8 @@ from asl_server.schemas import RecognitionResult, Segment, StageTimings
 log = logging.getLogger("asl_server.debug_view")
 
 WIN = "GlassSign debug: model input (q close, space pause, r replay)"
-PANE = 480  # pane height (px); the frames pane keeps the upload's aspect ratio
+PANE = 480  # minimum pane height (px); frames are drawn at their native size, padded to this
+FIT_W, FIT_H = 1880, 960  # largest window that fits the dev laptop screen; bigger images shrink
 TEXT_H = 150
 HOLD_MS = 600  # pause on the last frame before looping
 STREAM_WINDOW_MS = 12_000  # timeline span
@@ -125,6 +126,12 @@ class OpenCvDisplay:
         if not self.open:
             cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)
             self.open = True
+            self.shape = None
+        if img.shape[:2] != self.shape:  # new frame size: size the window to the image (fit screen)
+            self.shape = img.shape[:2]
+            h, w = self.shape
+            k = min(1.0, FIT_W / w, FIT_H / h)
+            cv2.resizeWindow(WIN, round(w * k), round(h * k))
         cv2.imshow(WIN, img)
 
     def wait_key(self, ms):
@@ -255,6 +262,14 @@ def model_frame_at(p: DebugPayload, elapsed_ms: float) -> int:
     return min(n - 1, max(0, int(elapsed_ms / span * (n - 1) + 0.5)))
 
 
+def frame_size(images) -> str:
+    """'720x1280' for the uploaded frames (the first one's size), '-' if none."""
+    if not images:
+        return "-"
+    w, h = images[0].size
+    return f"{w}x{h}"
+
+
 def _bgr(img) -> np.ndarray:
     return np.ascontiguousarray(np.asarray(img.convert("RGB"))[:, :, ::-1])
 
@@ -273,10 +288,9 @@ def frames_pane(p: DebugPayload, i: int, conns) -> np.ndarray:
 
     from asl_ml.view import render
 
-    frame = _bgr(p.trace.images[i])
+    frame = _bgr(p.trace.images[i])  # native size: what the server received
     h, w = frame.shape[:2]
-    frame = cv2.resize(frame, (max(1, round(w * PANE / h)), PANE))
-    render(frame, p.trace.landmarks.xyz[i], conns, frame.shape[1], PANE)
+    render(frame, p.trace.landmarks.xyz[i], conns, w, h)
     lm = p.trace.landmarks
     hands = [
         name
@@ -287,21 +301,23 @@ def frames_pane(p: DebugPayload, i: int, conns) -> np.ndarray:
     _text(
         frame,
         [
-            f"frame {i + 1}/{len(lm)}",
+            f"frame {i + 1}/{len(lm)}   {w}x{h}",
             f"t={t} ms",
             f"hands: {' + '.join(hands) if hands else 'none'}",
         ],
         8,
         22,
     )
+    if h < PANE:  # pad small uploads so the other panes keep a usable height
+        frame = cv2.copyMakeBorder(frame, 0, PANE - h, 0, 0, cv2.BORDER_CONSTANT, value=(32,) * 3)
     return frame
 
 
-def model_pane(p: DebugPayload, k: int | None, conns) -> np.ndarray:
+def model_pane(p: DebugPayload, k: int | None, conns, size: int = PANE) -> np.ndarray:
     """The model input in its own normalized space, auto-fit over the whole clip (0 = missing)."""
     from asl_ml.view import render
 
-    pane = np.full((PANE, PANE, 3), 32, np.uint8)
+    pane = np.full((size, size, 3), 32, np.uint8)
     x = p.trace.model_input
     if x is None or k is None:
         _text(pane, ["model not run", f"(status: {p.result.status})"], 10, 30)
@@ -318,7 +334,7 @@ def model_pane(p: DebugPayload, k: int | None, conns) -> np.ndarray:
     mapped = (x[k] - mid) / span + 0.5  # same scale on both axes, y down as in image coords
     mapped[~present[k]] = np.nan
     full[p.keypoint_indices] = mapped
-    render(pane, full, conns, PANE, PANE)
+    render(pane, full, conns, size, size)
     n = len(x)
     _text(
         pane, [f"model input frame {k + 1}/{n}", f"{x.shape[1]} keypoints, x/y normalized"], 8, 22
@@ -339,7 +355,7 @@ def text_panel(p: DebugPayload, width: int) -> np.ndarray:
             f"top-k: {top}",
             f"hands_detected_ratio: {r.hands_detected_ratio:.2f}   model: {r.model_id}",
             f"source: {p.source}   fps: {p.fps:g}   frames received: {len(p.timestamps_ms)}"
-            f"   model frames: {n_model or '-'}",
+            f" ({frame_size(p.trace.images)})   model frames: {n_model or '-'}",
             "server ms: "
             + "  ".join(
                 f"{k} {'-' if v is None else round(v)}"
@@ -363,7 +379,8 @@ def text_panel(p: DebugPayload, width: int) -> np.ndarray:
 def compose(p: DebugPayload, elapsed_ms: float, conns) -> np.ndarray:
     i = frame_at(p, elapsed_ms)
     k = model_frame_at(p, elapsed_ms) if p.trace.model_input is not None else None
-    top = np.hstack([frames_pane(p, i, conns), model_pane(p, k, conns)])
+    left = frames_pane(p, i, conns)
+    top = np.hstack([left, model_pane(p, k, conns, left.shape[0])])
     return np.vstack([top, text_panel(p, top.shape[1])])
 
 
@@ -393,10 +410,10 @@ def _timings_line(t: StageTimings | None) -> str:
     return "  ".join(parts)
 
 
-def timeline_pane(tl: Timeline, cursor_t: int | None) -> np.ndarray:
+def timeline_pane(tl: Timeline, cursor_t: int | None, h: int = PANE) -> np.ndarray:
     import cv2
 
-    w, h = TIMELINE_W, PANE
+    w = TIMELINE_W
     pane = np.full((h, w, 3), 32, np.uint8)
     if not tl.rows:
         _text(pane, ["waiting for frames..."], 10, 30)
@@ -468,7 +485,8 @@ def stream_text(tl: Timeline, width: int) -> np.ndarray:
         panel,
         [
             f"STREAM session {tl.session_id[:8]}   source: {p.source if p else '-'}   {status}",
-            f"chunks: {tl.chunks}   last seq: {seq}   frames in chunk: {n_chunk}   fps: {fps}",
+            f"chunks: {tl.chunks}   last seq: {seq}   frames in chunk: {n_chunk}"
+            f" ({frame_size(tl.last.images) if tl.last is not None else '-'})   fps: {fps}",
             f"server ms (last chunk): {_timings_line(p.timings if p is not None else None)}",
             last_line,
             f"last top-3: {top3}",
@@ -491,5 +509,5 @@ def compose_stream(tl: Timeline, elapsed_ms: float, conns) -> np.ndarray:
     else:
         left = np.full((PANE, round(PANE * 9 / 16), 3), 32, np.uint8)
         _text(left, ["no frames yet"], 10, 30)
-    top = np.hstack([left, timeline_pane(tl, cursor)])
+    top = np.hstack([left, timeline_pane(tl, cursor, left.shape[0])])
     return np.vstack([top, stream_text(tl, top.shape[1])])
