@@ -94,6 +94,29 @@ def map_labels(ext_labels: list[str], vocab: list[dict], match_by: list[str]) ->
     return out
 
 
+def carry_over(
+    reviewed: dict[int, int], reviewed_vocab: list[dict], vocab: list[dict], auto: dict[int, int]
+) -> dict[int, int]:
+    """Mapping for another vocabulary: the reviewed vocab_250 matches, carried over to the entry
+    of `vocab` holding the same ASL Citizen gloss, win; `auto` (map_labels on `vocab`) fills in
+    the rest, each external class still used at most once. Needed where match_by uses fields only
+    vocab_250 has (kaggle_sign) and to keep the hand-reviewed fixes."""
+    by_gloss = {g: e["id"] for e in vocab for g in e.get("asl_citizen_glosses") or [e["gloss"]]}
+    out = {}
+    for e in reviewed_vocab:
+        if e["id"] not in reviewed:
+            continue
+        ids = {by_gloss[g] for g in e.get("asl_citizen_glosses") or [e["gloss"]] if g in by_gloss}
+        if len(ids) == 1:
+            out[ids.pop()] = reviewed[e["id"]]
+    used = set(out.values())
+    for vid, i in auto.items():
+        if vid not in out and i not in used:
+            out[vid] = i
+            used.add(i)
+    return out
+
+
 def write_mapping(path: Path, vocab: list[dict], ext_labels: list[str], mapping: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
@@ -550,7 +573,17 @@ def main(argv=None) -> None:
         help="clean plus every condition in this config whose landmarks exist",
     )
     p.add_argument(
-        "--ours", type=Path, default=None, help="default <artifacts>/models/transformer-hpl-v1"
+        "--vocab",
+        type=Path,
+        default=VOCAB,
+        help="our vocabulary (default configs/vocab_250.json); another one gets its own mapping "
+        "file, configs/baselines/<model>_<vocab stem>.csv",
+    )
+    p.add_argument(
+        "--ours",
+        type=Path,
+        default=None,
+        help="default <artifacts>/models/transformer-hpl-v1; must use --vocab",
     )
     p.add_argument("--split-csv", default="asl_citizen/splits/test.csv")
     p.add_argument("--limit", type=int, default=None, help="random subset of N clips (smoke test)")
@@ -584,12 +617,19 @@ def main(argv=None) -> None:
     device = pick_device(a.device)
     model_dir = ensure_files(a.model, spec, arts)
     ext_labels = external_labels(spec, model_dir, root)
-    vocab = load_vocab(VOCAB)
-    map_path = MAPPINGS_DIR / f"{a.model}.csv"
+    vocab = load_vocab(a.vocab)
+    custom_vocab = a.vocab.resolve() != VOCAB.resolve()
+    map_name = f"{a.model}_{a.vocab.stem}" if custom_vocab else a.model
+    map_path = MAPPINGS_DIR / f"{map_name}.csv"
     if map_path.is_file():
         mapping = read_mapping(map_path, ext_labels)
     else:
         mapping = map_labels(ext_labels, vocab, spec["match_by"])
+        reviewed = MAPPINGS_DIR / f"{a.model}.csv"
+        if custom_vocab and reviewed.is_file():
+            mapping = carry_over(
+                read_mapping(reviewed, ext_labels), load_vocab(VOCAB), vocab, mapping
+            )
         write_mapping(map_path, vocab, ext_labels, mapping)
         print(f"wrote {map_path} (review it)")
     shared = sorted(mapping)
@@ -598,7 +638,7 @@ def main(argv=None) -> None:
     ours_dir = a.ours or arts / "models" / "transformer-hpl-v1"
     ours_cfg = json.loads((ours_dir / "config.json").read_text(encoding="utf-8"))
     if [e["gloss"] for e in load_vocab(ours_dir / "vocab.json")] != [e["gloss"] for e in vocab]:
-        raise SystemExit(f"{ours_dir}/vocab.json differs from {VOCAB}")
+        raise SystemExit(f"{ours_dir}/vocab.json differs from {a.vocab}")
     ours = torch.jit.load(str(ours_dir / "model.pt"), map_location=device).eval()
     ext_model = load_model(a.model, model_dir, device, a.zero_z)
 
@@ -612,7 +652,7 @@ def main(argv=None) -> None:
     title = f"{a.model}{tag}"
     note = (
         f"{spec['title']}. Trained on {spec['trained_on']}. License {spec['license']}. "
-        f"Shared signs: {len(shared)}/{len(vocab)} (configs/baselines/{a.model}.csv). "
+        f"Shared signs: {len(shared)}/{len(vocab)} (configs/baselines/{map_name}.csv). "
         f"Test clips of shared signs: {len(clips)}"
         + (f" (random subset, --limit {a.limit})" if a.limit else "")
         + (". z set to 0" if a.zero_z else "")
@@ -659,7 +699,8 @@ def main(argv=None) -> None:
     add_deltas(ext_rows, a.reference)
     add_deltas(our_rows, a.reference)
 
-    suffix = ("-zeroz" if a.zero_z else "") + (f"-limit{a.limit}" if a.limit else "")
+    suffix = (f"-{a.vocab.stem}" if custom_vocab else "") + ("-zeroz" if a.zero_z else "")
+    suffix += f"-limit{a.limit}" if a.limit else ""
     out = a.out or arts / "eval" / "baselines" / f"{a.model}{suffix}"
     tau_note = f"{note} Restricted to the shared signs; no tau (ranking metrics only)"
     for sub, rows, mid in (
