@@ -143,20 +143,33 @@ def build_vocab(
     return [{"id": i, **e} for i, e in enumerate(entries)], review
 
 
-def build_full_vocab(asl_citizen_counts: Counter, known: list[dict] | None = None) -> list[dict]:
+def build_full_vocab(
+    asl_citizen_counts: Counter, known: list[dict] | None = None, merge_variants: bool = False
+) -> list[dict]:
     """Every ASL Citizen gloss as its own class (the dataset's 2,731-way protocol; variants such
     as SAIL1/SAIL2 stay separate signs). English comes from `known` entries (e.g. vocab_250,
-    with its Kaggle-based names) when the gloss is there, else from the gloss itself."""
+    with its Kaggle-based names) when the gloss is there, else from the gloss itself.
+
+    merge_variants: glosses with the same base_gloss (SAIL1, SAIL2 -> SAIL; W.H.A.T, WHAT1 ->
+    WHAT) become one class named by that base, i.e. one class per spoken word. English is the
+    first known name among the variants (most frequent first), else from the most frequent one."""
     english = {g: e["english"] for e in known or [] for g in e.get("asl_citizen_glosses", [])}
-    entries = [
-        {
-            "gloss": g,
-            "english": english.get(g) or english_for(None, g),
-            "source": "asl_citizen",
-            "asl_citizen_glosses": [g],
-        }
-        for g in sorted(asl_citizen_counts)
-    ]
+    groups: dict[str, list[str]] = {}
+    for g in sorted(asl_citizen_counts):
+        groups.setdefault(base_gloss(g) if merge_variants else g, []).append(g)
+    entries = []
+    for key, members in groups.items():
+        members = sorted(members, key=lambda g: (-asl_citizen_counts[g], g))
+        name = next((english[g] for g in members if english.get(g)), None)
+        entries.append(
+            {
+                "gloss": key if len(members) > 1 else members[0],
+                "english": name or english_for(None, members[0]),
+                "source": "asl_citizen",
+                "asl_citizen_glosses": sorted(members),
+            }
+        )
+    entries.sort(key=lambda e: e["gloss"])
     return [{"id": i, **e} for i, e in enumerate(entries)]
 
 
@@ -193,11 +206,20 @@ def main(argv=None) -> None:
         help="every ASL Citizen gloss (default --out configs/vocab_full.json); English names "
         "reuse configs/vocab_250.json where it has the gloss",
     )
+    p.add_argument(
+        "--merge-variants",
+        action="store_true",
+        help="with --all: one class per base gloss (SAIL1 + SAIL2 -> SAIL); default --out "
+        "configs/vocab_full_merged.json",
+    )
     a = p.parse_args(argv)
 
+    if a.merge_variants and not a.all:
+        raise SystemExit("--merge-variants needs --all")
     if a.all:
         configs = Path(__file__).resolve().parents[2] / "configs"
-        out = a.out if "--out" in (argv or sys.argv) else configs / "vocab_full.json"
+        default = "vocab_full_merged.json" if a.merge_variants else "vocab_full.json"
+        out = a.out if "--out" in (argv or sys.argv) else configs / default
         counts = Counter()
         for f in sorted(a.splits_dir.glob("*.csv")):
             counts.update(c.gloss for c in read_split(f))
@@ -205,9 +227,12 @@ def main(argv=None) -> None:
             raise SystemExit(f"no split CSVs in {a.splits_dir}")
         known_path = configs / "vocab_250.json"
         known = json.loads(known_path.read_text(encoding="utf-8"))["glosses"]
-        entries = build_full_vocab(counts, known)
+        entries = build_full_vocab(counts, known, a.merge_variants)
+        what = "one class per base gloss (variants merged)"
+        if not a.merge_variants:
+            what = "one class each"
         doc = {
-            "description": "All ASL Citizen glosses, one class each, built by asl_ml.vocab --all",
+            "description": f"All ASL Citizen glosses, {what}, built by asl_ml.vocab --all",
             "glosses": entries,
         }
         out.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

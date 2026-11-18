@@ -155,3 +155,16 @@ def test_full_vocab_keeps_variants_and_reuses_english():
         "THANKYOU": "thank you",
         "TOY 3": "toy",
     }
+
+
+def test_build_full_vocab_merge_variants():
+    from asl_ml.vocab import build_full_vocab
+
+    counts = Counter({"SAIL1": 3, "SAIL2": 2, "THANKYOU": 5, "W.H.A.T": 1, "WHAT1": 4})
+    known = [{"english": "what", "asl_citizen_glosses": ["WHAT1"]}]
+    entries = build_full_vocab(counts, known, merge_variants=True)
+    assert [(e["id"], e["gloss"], e["english"], e["asl_citizen_glosses"]) for e in entries] == [
+        (0, "SAIL", "sail", ["SAIL1", "SAIL2"]),
+        (1, "THANKYOU", "thankyou", ["THANKYOU"]),
+        (2, "WHAT", "what", ["W.H.A.T", "WHAT1"]),
+    ]
