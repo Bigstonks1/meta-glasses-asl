@@ -1,0 +1,30 @@
+# Full vocabulary: transformer-hpl-v1 recipe on all 2,731 ASL Citizen glosses (PRD decision log,
+# 2026-11-15). Only the vocab differs from train_transformer.yaml, so the two compare directly.
+model_id: transformer-hpl-full-v1
+architecture: transformer
+keypoint_set: hands_pose_lips
+normalization: shoulder
+num_frames: 64
+confidence_threshold: 0.5  # placeholder; pick tau on val with asl_ml.evaluate --select-threshold
+seed: 0
+data:
+  vocab: vocab_full.json
+  splits_dir: asl_citizen/splits
+  landmarks_dir: landmarks/asl_citizen/clean
+model:
+  d_model: 256
+  layers: 4
+  heads: 4
+  ff: 1024
+  dropout: 0.1
+train:
+  epochs: 100
+  batch_size: 64
+  lr: 5.0e-4
+  weight_decay: 0.05
+  label_smoothing: 0.1
+  amp: true
+  num_workers: 2  # 0 took ~270 s/epoch here (input-bound); 2 measured ~12 s
+augment:
+  rotation_deg: 6
+  shear: 0.1

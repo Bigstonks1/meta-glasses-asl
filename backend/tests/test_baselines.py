@@ -158,3 +158,18 @@ def test_manifest_entries_are_complete():
     assert len(bl.external_labels(manifest["openhands-wlasl-stgcn"], None, None)) == 2000
     wlasl_i3d = bl.external_labels(manifest["wlasl-i3d"], None, None)
     assert len(wlasl_i3d) == 2000 and wlasl_i3d[:2] == ["book", "drink"]
+
+
+def test_carry_over_reviewed_mapping_to_another_vocab():
+    small = [
+        {"id": 0, "gloss": "SAIL1", "asl_citizen_glosses": ["SAIL1"]},
+        {"id": 1, "gloss": "TV", "asl_citizen_glosses": ["TV"]},
+    ]
+    full = [
+        {"id": 0, "gloss": "APPLE", "asl_citizen_glosses": ["APPLE"]},
+        {"id": 1, "gloss": "SAIL", "asl_citizen_glosses": ["SAIL1", "SAIL2"]},
+        {"id": 2, "gloss": "TV", "asl_citizen_glosses": ["TV"]},
+    ]
+    reviewed = {0: 5, 1: 7}  # small id -> external index
+    auto = {0: 3, 2: 9, 1: 5}  # TV's auto match loses to the reviewed one; 5 is not reused
+    assert bl.carry_over(reviewed, small, full, auto) == {1: 5, 2: 7, 0: 3}

@@ -140,10 +140,14 @@ def train(
             print(f"{s}: {n_alt} degraded versions from {len(alt_dirs)} dirs", flush=True)
 
     g = torch.Generator().manual_seed(seed)
+    # Workers (spawned on Windows) each get a copy of the in-memory dataset (~2.5 GB for the full
+    # ASL Citizen train split) and stay alive across epochs. Data loading in the main process was
+    # the bottleneck on the full vocabulary: ~216 s/epoch with 0 workers vs ~12 s with 2.
     loader_kw = dict(
         num_workers=tc["num_workers"],
         pin_memory=device.type == "cuda",
         worker_init_fn=_worker_init if tc["num_workers"] else None,
+        persistent_workers=bool(tc["num_workers"]),
     )
     train_dl = DataLoader(
         datasets["train"],
@@ -153,7 +157,9 @@ def train(
         drop_last=len(datasets["train"]) > tc["batch_size"],
         **loader_kw,
     )
-    val_dl = DataLoader(datasets["val"], tc["batch_size"] * 2, **loader_kw)
+    # Val loads in the main process: worker copies of it cost ~1.1 GB each on the full vocabulary
+    # for little speed (no augmentation, one pass per epoch).
+    val_dl = DataLoader(datasets["val"], tc["batch_size"] * 2, pin_memory=device.type == "cuda")
 
     model = build_model(cfg["architecture"], kps, len(entries), num_frames, cfg.get("model"))
     model.to(device)
