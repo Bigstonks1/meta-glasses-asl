@@ -77,6 +77,14 @@ describe('glasses source', () => {
     expect(dat.addCameraToSession).toHaveBeenCalledWith('s1', { resolution: 'low', frameRate: 15 });
   });
 
+  it('requests the chosen stream resolution', async () => {
+    const { dat, now } = fakeDat({ photoMs: 250 });
+    const source = createGlassesSource(dat, now, resize, 'high');
+    await source.start();
+    await source.stop();
+    expect(dat.addCameraToSession).toHaveBeenCalledWith('s1', { resolution: 'high', frameRate: 15 });
+  });
+
   it('turns a stream error into a readable message and leaves no listeners behind', async () => {
     const { dat, now, listeners } = fakeDat({ failOn: 'attach' });
     const source = createGlassesSource(dat, now, resize);

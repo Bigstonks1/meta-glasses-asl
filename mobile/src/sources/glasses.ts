@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 
 import { deleteFiles, downsize } from './phoneCamera';
-import type { Capture, Frame, FrameSource, StreamInfo } from './types';
+import type { Capture, Frame, FrameSource, GlassesResolution, StreamInfo } from './types';
 
 /**
  * Oakley Meta HSTN frames through `@chrisgocode/expo-meta-wearables-dat` (v2.2,
@@ -12,7 +12,7 @@ import type { Capture, Frame, FrameSource, StreamInfo } from './types';
  * The stock wrapper never hands stream frames to JS: `onVideoFrame` carries only
  * { timestamp, width, height }. Our patch (patches/, applied by postinstall)
  * adds `setFrameExport(true)`, after which each stream frame (<= 15 fps) arrives
- * as a <= 640 px temp JPEG in `onVideoFrame.filePath`; that is what a window
+ * as a <= 1280 px temp JPEG in `onVideoFrame.filePath`; that is what a window
  * collects. Builds without the patch fall back to a loop of `capturePhoto()`
  * calls, which managed only ~1 photo/s on HSTN in the spike. t_ms and fps are
  * measured, as for the phone camera.
@@ -181,6 +181,7 @@ export function createGlassesSource(
   dat: DatNative | null = getDat(),
   now: () => number = Date.now,
   resize: (uri: string, width: number, height: number) => Promise<string> = downsize,
+  resolution: GlassesResolution = 'low',
 ): FrameSource {
   let running = false;
   let loop: Promise<Shot[]> = Promise.resolve([]);
@@ -204,7 +205,7 @@ export function createGlassesSource(
   async function openExport(d: Exporter, onFile: (uri: string) => void): Promise<void> {
     frameSub = d.addListener('onVideoFrame', (f) => {
       if (!f.filePath) return;
-      onFile(f.filePath.startsWith('file://') ? f.filePath : `file://${f.filePath}`); // already <= 640 px, q0.7
+      onFile(f.filePath.startsWith('file://') ? f.filePath : `file://${f.filePath}`); // already <= 1280 px, q0.7
     });
     const first = nextEvent<{ filePath?: string }>(
       (fn) => d.addListener('onVideoFrame', fn),
@@ -306,7 +307,7 @@ export function createGlassesSource(
       (s) => s.sessionId === sessionId && s.state === 'streaming',
     );
     streaming.catch(() => {}); // awaited below; may reject while addCameraToSession is pending
-    await d.addCameraToSession(sessionId, { resolution: 'low', frameRate: 15 });
+    await d.addCameraToSession(sessionId, { resolution, frameRate: 15 });
     await streaming;
   }
 

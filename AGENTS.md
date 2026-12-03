@@ -89,7 +89,7 @@ artifacts/models/<model_id>/
 ## Mobile conventions
 
 - Expo + **dev client** (the DAT bridge is a native module, so Expo Go won't work). TypeScript strict.
-- Glasses bridge: `@chrisgocode/expo-meta-wearables-dat` v2.2.0 (community, unaffiliated), patched with `patch-package` (`mobile/patches/`) to export stream frames to JS as JPEG files (`setFrameExport`), ≤ 640 px. The photo loop gave ~1 fps; the stream gives ~14 fps at `low`/15. `src/sources/glasses.ts` collects them during the window, and falls back to the photo loop in builds without the patch. Details and measurements: `mobile/docs/glasses-spike.md`. Keep the native surface as small as possible. Native changes need a new EAS build.
+- Glasses bridge: `@chrisgocode/expo-meta-wearables-dat` v2.2.0 (community, unaffiliated), patched with `patch-package` (`mobile/patches/`) to export stream frames to JS as JPEG files (`setFrameExport`), ≤ 1280 px. The photo loop gave ~1 fps; the stream gives ~14 fps at `low`/15. Settings offers Low (360×640, default), Medium and High stream resolutions; higher ones lower the frame rate. `src/sources/glasses.ts` collects them during the window, and falls back to the photo loop in builds without the patch. Details and measurements: `mobile/docs/glasses-spike.md`. Keep the native surface as small as possible. Native changes need a new EAS build.
 - **Every input goes through a `FrameSource` interface** (`glasses` | `phone_camera` | `mock`) so the recognize flow is testable without hardware. `mock` replays bundled sample frames.
 - TTS: `expo-speech` (on-device). Speak exactly the server's `speak_text`.
 - Server URL is a runtime setting (LAN IP, hotspot, or tunnel), never hard-coded.

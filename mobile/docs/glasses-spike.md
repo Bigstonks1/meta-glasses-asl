@@ -22,13 +22,20 @@ from "What we know before building", is the original plan, kept for the record.
 
 Higher resolution and frame rate make it slower, which suggests the link is bandwidth-limited:
 DAT streams over Bluetooth through ExternalAccessory, and adding the Bonjour key did not move it
-to Wi-Fi. We stay on `low`/15 with the raw codec.
+to Wi-Fi. We stay on `low`/15 with the raw codec by default.
+
+**Resolution setting (2026-11-17, `feat/fr12-mobile`):** Settings → Glasses now offers Low
+(360×640, default), Medium (504×896) and High (720×1280), passed to `addCameraToSession`. The
+frame export cap rose from 640 px to 1280 px so Medium and High arrive at full size; Low frames are
+unchanged. The same native batch adds the Hotspot Configuration and Wi-Fi Info entitlements and
+Bluetooth / external-accessory background modes for a possible DAT Wi-Fi link (no code uses them
+yet). Tested on the author's iPhone with a new EAS build.
 
 What changed (all in `mobile/`, merged to `main` 2026-11-14):
 
 - **Plan B patch** (`patches/@chrisgocode+expo-meta-wearables-dat+2.2.0.patch`, applied by
   `postinstall`): `setFrameExport(enabled)`. While it is on, each stream frame is scaled to
-  ≤ 640 px, JPEG q0.7, written to the temp dir (up to 30/s), and `onVideoFrame` carries its
+  ≤ 640 px (≤ 1280 px since 2026-11-17), JPEG q0.7, written to the temp dir (up to 30/s), and `onVideoFrame` carries its
   `filePath`. The app deletes the files after upload.
 - **Session fixes:** create the session for the connected device by its identifier (the auto
   selector reported "no eligible device"). Wait for `onDeviceSessionStateChange` `started` before

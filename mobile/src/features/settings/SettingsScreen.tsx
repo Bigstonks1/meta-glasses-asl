@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 
 import { AVAILABLE_SOURCES } from '../../sources';
 import type { MockSet } from '../../sources/mock';
-import { type FrameSourceKind, SOURCE_LABELS } from '../../sources/types';
+import { type FrameSourceKind, GLASSES_RESOLUTIONS, type GlassesResolution, SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { GlassesConnect } from './GlassesConnect';
 import { type Settings, WINDOW_CHOICES_MS, normalizeServerUrl, validateServerUrl } from './settings';
@@ -33,6 +33,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
     AVAILABLE_SOURCES.includes(initial.source) ? initial.source : AVAILABLE_SOURCES[0],
   );
   const [mockSet, setMockSet] = useState<MockSet>(initial.mockSet);
+  const [glassesResolution, setGlassesResolution] = useState<GlassesResolution>(initial.glassesResolution);
   const [windowMs, setWindowMs] = useState(initial.windowMs);
   const [storeLandmarks, setStoreLandmarks] = useState(initial.storeLandmarks);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +42,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   const save = () => {
     const problem = validateServerUrl(serverUrl);
     setError(problem);
-    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet, windowMs, storeLandmarks });
+    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet, glassesResolution, windowMs, storeLandmarks });
   };
 
   const runCheck = () => {
@@ -133,6 +134,29 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
                 </View>
               </Pressable>
               {kind === 'glasses' && selected ? <GlassesConnect /> : null}
+              {kind === 'glasses' && selected ? (
+                <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Glasses resolution">
+                  {(Object.keys(GLASSES_RESOLUTIONS) as GlassesResolution[]).map((res) => (
+                    <Pressable
+                      key={res}
+                      testID={`glasses-resolution-${res}`}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: res === glassesResolution }}
+                      onPress={() => setGlassesResolution(res)}
+                      style={[styles.pill, res === glassesResolution && styles.pillSelected]}
+                    >
+                      <Text style={[styles.pillText, res === glassesResolution && styles.pillTextSelected]}>
+                        {GLASSES_RESOLUTIONS[res].label} {GLASSES_RESOLUTIONS[res].size}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              {kind === 'glasses' && selected ? (
+                <Text style={styles.hint}>
+                  Higher resolution can lower the frame rate. Low is the tested default.
+                </Text>
+              ) : null}
               {kind === 'mock' && selected ? (
                 <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Sample clip">
                   {(Object.keys(MOCK_SET_LABELS) as MockSet[]).map((set) => (

@@ -9,10 +9,19 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "edu.boisestate.glasssign",
+      "entitlements": {
+        "com.apple.developer.networking.HotspotConfiguration": true,
+        "com.apple.developer.networking.wifi-info": true
+      },
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "GlassSign sends captured frames to the recognition server on your laptop over the local network, and may connect to your glasses over Wi-Fi.",
         "NSBonjourServices": [
           "_bonjour._tcp"
+        ],
+        "UIBackgroundModes": [
+          "bluetooth-central",
+          "bluetooth-peripheral",
+          "external-accessory"
         ],
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true

@@ -85,7 +85,7 @@ Literature check done 2026-11-07 (targeted search for egocentric/wearable sign r
 | ID | Requirement | Tier |
 |---|---|---|
 | FR1 | Mobile app connects to Oakley Meta HSTN glasses through the Device Access Toolkit (DAT) and shows a live preview | Must |
-| FR2 | **Push-to-recognize**: wearer taps to start a capture window (default 2.5 s max, tap again to end early). Frames are downsampled (≤ 640 px long side, ~15 fps, JPEG q≈70) and sent to the server | Must |
+| FR2 | **Push-to-recognize**: wearer taps to start a capture window (default 2.5 s max, tap again to end early). Frames are downsampled (≤ 640 px long side by default, up to 1280 px with the glasses' Medium/High resolution setting; ~15 fps, JPEG q≈70) and sent to the server | Must |
 | FR3 | Server extracts MediaPipe Holistic landmarks, classifies the sign, and returns top-k glosses with scores (`POST /v1/recognize/frames`) | Must |
 | FR4 | If top-1 score < confidence threshold τ, or no hands are detected, the server returns `low_confidence` / `no_hands` and the app speaks a fallback phrase | Must |
 | FR5 | App speaks `speak_text` via on-device TTS. Audio routes to the glasses as the Bluetooth audio output | Must |
