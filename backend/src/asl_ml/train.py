@@ -8,7 +8,9 @@ Data paths in the config are relative to the data root (ASL_DATA_ROOT or --data-
 path is relative to the config file. Uses the official signer-disjoint ASL Citizen splits: trains
 on train.csv, keeps the checkpoint with the best val top-1. Never touches test.csv.
 Writes <artifacts>/models/<model_id>/{model.pt, labels.json, config.json} plus train_config.yaml,
-vocab.json and train_log.jsonl.
+vocab.json and train_log.jsonl. Optional config keys: fill (preprocess.finalize, copied to
+config.json) and aspect_ref ("4:3": degraded caches that record frame_size get that frame shape,
+as the server's ASL_ASPECT_REF does; copied to config.json).
 """
 
 import argparse
@@ -37,7 +39,7 @@ from asl_ml.data import (
     read_split,
 )
 from asl_ml.models import build_model, count_params, export_torchscript
-from asl_ml.preprocess import load_keypoint_set
+from asl_ml.preprocess import load_keypoint_set, parse_aspect
 
 TRAIN_DEFAULTS = dict(
     epochs=100,
@@ -103,6 +105,8 @@ def train(
     tc = {**TRAIN_DEFAULTS, **(cfg.get("train") or {})}
     kps = load_keypoint_set(cfg["keypoint_set"])
     num_frames, norm = int(cfg["num_frames"]), cfg["normalization"]
+    fill = cfg.get("fill", "zero")
+    aspect_ref = parse_aspect(cfg["aspect_ref"]) if cfg.get("aspect_ref") else None
 
     vocab_path = config_dir / cfg["data"]["vocab"]
     entries = load_vocab(vocab_path)
@@ -134,6 +138,8 @@ def train(
             alternate_dirs=alt_dirs,
             p_alternate=float(vid.get("p", 0.0)),
             seed=seed + 1,
+            aspect_ref=aspect_ref,
+            fill=fill,
         )
         if alt_dirs:
             n_alt = sum(len(a) for a in datasets[s].alternates)
@@ -222,6 +228,8 @@ def train(
         "normalization": norm,
         "confidence_threshold": float(cfg.get("confidence_threshold", 0.5)),
         "trained_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        **({"fill": fill} if fill != "zero" else {}),
+        **({"aspect_ref": cfg["aspect_ref"]} if aspect_ref else {}),
     }
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     print(f"best val top-1 {best:.4f}; wrote {out}", flush=True)
