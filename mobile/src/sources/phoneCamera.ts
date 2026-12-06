@@ -124,7 +124,7 @@ export function createPhoneCameraSource(
           if (wait > 0 && streaming) await new Promise((r) => setTimeout(r, wait));
         }
         await delivered;
-        if (resizeError) throw resizeError;
+        if (resizeError) throw resizeError instanceof Error ? resizeError : new Error(String(resizeError));
       };
       const failure = new Promise<never>((_, reject) => {
         streamDone = run().catch((e: unknown) => {

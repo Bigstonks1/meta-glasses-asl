@@ -196,6 +196,7 @@ export function createGlassesSource(
   let frameSub: Sub | null = null;
 
   type Exporter = DatNative & Required<Pick<DatNative, 'setFrameExport'>>;
+  const canExport = (d: DatNative): d is Exporter => typeof d.setFrameExport === 'function';
 
   /**
    * Stream frames (patched wrapper): turns export on and resolves at the first
@@ -318,7 +319,7 @@ export function createGlassesSource(
       const d = dat;
       const folded = await foldedMessage(d);
       if (folded) throw new Error(folded);
-      const exporter = d.setFrameExport ? (d as Exporter) : null;
+      const exporter = canExport(d) ? d : null;
       shots = [];
       try {
         await attach(d);
@@ -376,14 +377,14 @@ export function createGlassesSource(
     async startStream(onFrame: (frame: Frame) => void, onError: (e: Error) => void): Promise<StreamInfo> {
       if (!dat) throw new Error(NOT_IN_BUILD);
       const d = dat;
-      if (!d.setFrameExport) throw new Error(NO_STREAM_EXPORT);
+      if (!canExport(d)) throw new Error(NO_STREAM_EXPORT);
       const folded = await foldedMessage(d);
       if (folded) throw new Error(folded);
       let t0: number | undefined;
       try {
         await attach(d);
         streamOn = true;
-        await openExport(d as Exporter, (uri) => {
+        await openExport(d, (uri) => {
           if (!streamOn) return;
           const at = now();
           t0 ??= at;

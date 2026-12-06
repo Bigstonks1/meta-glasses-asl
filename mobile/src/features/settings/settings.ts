@@ -43,11 +43,38 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const KEY = 'glasssign.settings.v1';
 
+const SOURCES = ['glasses', 'phone_camera', 'mock'] as const satisfies readonly FrameSourceKind[];
+const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
+const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
+const NETWORKS = ['wifi', 'hotspot', 'tunnel', 'unknown'] as const satisfies readonly Settings['network'][];
+
+function oneOf<T>(choices: readonly T[], value: unknown, fallback: T): T {
+  return choices.find((c) => c === value) ?? fallback;
+}
+
+/**
+ * Stored settings, from any older app version or a damaged value, as valid Settings: each
+ * field that is missing or not a valid value gets its default. Recording is never on at launch.
+ */
+export function parseSettings(saved: unknown): Settings {
+  const s: Record<string, unknown> = typeof saved === 'object' && saved !== null ? { ...saved } : {};
+  const d = DEFAULT_SETTINGS;
+  return {
+    serverUrl: typeof s.serverUrl === 'string' ? s.serverUrl : d.serverUrl,
+    apiKey: typeof s.apiKey === 'string' ? s.apiKey : d.apiKey,
+    source: oneOf(SOURCES, s.source, d.source),
+    mockSet: oneOf(MOCK_SETS, s.mockSet, d.mockSet),
+    glassesResolution: oneOf(RESOLUTIONS, s.glassesResolution, d.glassesResolution),
+    network: oneOf(NETWORKS, s.network, d.network),
+    windowMs: oneOf(WINDOW_CHOICES_MS, s.windowMs, d.windowMs),
+    storeLandmarks: false,
+  };
+}
+
 export async function loadSettings(): Promise<Settings> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
-    const saved = raw ? (JSON.parse(raw) as Partial<Settings>) : {};
-    return { ...DEFAULT_SETTINGS, ...saved, storeLandmarks: false }; // recording is never on at launch
+    return parseSettings(raw ? JSON.parse(raw) : {});
   } catch {
     return DEFAULT_SETTINGS;
   }

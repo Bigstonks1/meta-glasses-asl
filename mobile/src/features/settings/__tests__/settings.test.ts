@@ -1,7 +1,7 @@
 import { fakeServer } from '../../../test/fakeServer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { loadSettings, normalizeServerUrl, saveSettings, validateServerUrl } from '../settings';
+import { DEFAULT_SETTINGS, loadSettings, normalizeServerUrl, saveSettings, validateServerUrl } from '../settings';
 import { testConnection } from '../testConnection';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -30,6 +30,25 @@ describe('capture window', () => {
     expect(old.windowMs).toBe(2500);
     await saveSettings({ ...old, windowMs: 5500 });
     expect((await loadSettings()).windowMs).toBe(5500);
+  });
+});
+
+describe('stored settings', () => {
+  it('replaces each invalid or unknown stored value with its default and keeps the valid ones', async () => {
+    await AsyncStorage.setItem(
+      'glasssign.settings.v1',
+      JSON.stringify({ serverUrl: 'http://192.168.0.15:8001', source: 'webcam', windowMs: '5500', network: 'hotspot', apiKey: 42 }),
+    );
+
+    const loaded = await loadSettings();
+
+    expect(loaded).toEqual({ ...DEFAULT_SETTINGS, serverUrl: 'http://192.168.0.15:8001', network: 'hotspot' });
+  });
+
+  it('falls back to the defaults for a value that is not JSON', async () => {
+    await AsyncStorage.setItem('glasssign.settings.v1', '{not json');
+
+    expect(await loadSettings()).toEqual(DEFAULT_SETTINGS);
   });
 });
 

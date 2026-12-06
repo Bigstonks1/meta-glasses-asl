@@ -1,5 +1,5 @@
 import type { CameraView } from 'expo-camera';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -7,6 +7,8 @@ import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/clie
 import { createSource } from '../../sources';
 import { SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
+import { useFadeIn } from '../../ui/useFadeIn';
+import { useNow } from '../../ui/useNow';
 import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
 import type { Settings } from '../settings/settings';
@@ -57,18 +59,19 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
   const [signerOpen, setSignerOpen] = useState(false);
   const pushLive = state.phase === 'capturing';
   const live = pushLive || streamOn; // the violet camera-on look
-  const working = state.phase === 'sending' || !!state.speaking;
+  const working = state.phase === 'sending' || state.phase === 'answered';
   const busy = live || working;
-  const retry = state.phase === 'error' || (state.phase === 'done' && state.result?.status !== 'recognized');
+  const retry = state.phase === 'error' || (state.phase === 'done' && state.result.status !== 'recognized');
   const listenLabel = pushLive
     ? 'Finish now'
     : state.phase === 'sending'
       ? 'Working'
-      : state.speaking
+      : state.phase === 'answered'
         ? 'Speaking'
         : retry
           ? 'Try again'
           : 'Listen';
+  const shown = state.phase === 'answered' || state.phase === 'done' ? state.result : undefined;
   const insets = useSafeAreaInsets();
 
   return (
@@ -117,30 +120,30 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
         {streamOn ? (
           <AlwaysListening state={always.state} />
-        ) : pushLive ? (
+        ) : state.phase === 'capturing' ? (
           <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
           <Hero
             lead="Couldn't get a result. Nothing was spoken."
-            hero={state.error ?? 'Something went wrong.'}
+            hero={state.error}
             foot="Tap Try again to listen for the sign again."
             small
             testID="error-text"
           />
-        ) : state.phase === 'done' && state.result ? (
+        ) : state.phase === 'answered' || state.phase === 'done' ? (
           <Result
             key={state.result.request_id}
             result={state.result}
-            latency={state.latency}
-            fps={state.fps}
+            latency={state.phase === 'done' ? state.latency : undefined}
+            fps={state.phase === 'done' ? state.fps : undefined}
             onShowSigner={() => setSignerOpen(true)}
           />
         ) : (
           <Hero
-            lead={stopNotice(always.state) ?? state.notice ?? 'Tap Listen, then ask the signer for one sign.'}
-            leadTestID={stopNotice(always.state) || state.notice ? 'notice-text' : undefined}
+            lead={stopNotice(always.state) ?? (state.phase === 'idle' ? state.notice : undefined) ?? 'Tap Listen, then ask the signer for one sign.'}
+            leadTestID={stopNotice(always.state) || (state.phase === 'idle' && state.notice) ? 'notice-text' : undefined}
             hero="Ready"
           />
         )}
@@ -175,7 +178,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
           Input: {SOURCE_LABELS[settings.source]}. Recognizes about 250 single signs. Not a substitute for an interpreter.
         </Text>
       </View>
-      {signerOpen && state.result ? <SignerView result={state.result} onClose={() => setSignerOpen(false)} /> : null}
+      {signerOpen && shown ? <SignerView result={shown} onClose={() => setSignerOpen(false)} /> : null}
     </View>
   );
 }
@@ -231,11 +234,7 @@ export function Capturing({
   saving?: boolean;
 }) {
   const reduceMotion = useReduceMotion();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(id);
-  }, []);
+  const now = useNow(100);
   // No startedAt yet: the camera is still starting (the glasses take ~1-2 s), so the clock hasn't begun.
   const remaining = startedAt === undefined ? windowMs : Math.max(0, windowMs - (now - startedAt));
 
@@ -273,14 +272,7 @@ function Result({
   onShowSigner: () => void;
 }) {
   const reduceMotion = useReduceMotion();
-  const [opacity] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    Animated.timing(opacity, {
-      toValue: 1,
-      duration: reduceMotion ? 0 : 220,
-      useNativeDriver: Platform.OS !== 'web',
-    }).start();
-  }, [opacity, reduceMotion]);
+  const opacity = useFadeIn(reduceMotion);
   const unsure = result.status !== 'recognized';
   const hint = resultHint(result);
 

@@ -1,0 +1,88 @@
+import type { MockSet } from '../../sources/mock';
+import type { FrameSourceKind, GlassesResolution } from '../../sources/types';
+import { normalizeServerUrl, type Settings, validateServerUrl } from './settings';
+import type { ConnectionCheck } from './testConnection';
+
+/** The fields the screen edits; the rest of Settings is kept as it was. */
+export type Draft = Pick<
+  Settings,
+  'serverUrl' | 'apiKey' | 'source' | 'mockSet' | 'glassesResolution' | 'windowMs' | 'storeLandmarks'
+>;
+
+export type CheckState = { status: 'idle' } | { status: 'checking'; id: number } | { status: 'done'; result: ConnectionCheck };
+
+export type SettingsState = { draft: Draft; urlError: string | null; check: CheckState; nextCheckId: number };
+
+export type SettingsEvent =
+  | { type: 'server-url-edited'; value: string }
+  | { type: 'api-key-edited'; value: string }
+  | { type: 'source-picked'; value: FrameSourceKind }
+  | { type: 'mock-set-picked'; value: MockSet }
+  | { type: 'resolution-picked'; value: GlassesResolution }
+  | { type: 'window-picked'; value: number }
+  | { type: 'recording-picked'; value: boolean }
+  | { type: 'save-pressed' }
+  | { type: 'check-pressed' }
+  | { type: 'check-finished'; id: number; result: ConnectionCheck };
+
+export type SettingsEffect =
+  | { type: 'save-settings'; draft: Draft }
+  | { type: 'test-connection'; id: number; serverUrl: string; apiKey: string };
+
+export function initialSettingsState(initial: Settings, available: readonly FrameSourceKind[]): SettingsState {
+  const { serverUrl, apiKey, mockSet, glassesResolution, windowMs, storeLandmarks } = initial;
+  const source = available.includes(initial.source) ? initial.source : (available[0] ?? initial.source);
+  return {
+    draft: { serverUrl, apiKey, source, mockSet, glassesResolution, windowMs, storeLandmarks },
+    urlError: null,
+    check: { status: 'idle' },
+    nextCheckId: 1,
+  };
+}
+
+const edit = (s: SettingsState, patch: Partial<Draft>): [SettingsState, SettingsEffect[]] => [
+  { ...s, draft: { ...s.draft, ...patch } },
+  [],
+];
+
+export function settingsReducer(s: SettingsState, event: SettingsEvent): [SettingsState, SettingsEffect[]] {
+  switch (event.type) {
+    case 'server-url-edited':
+      return edit(s, { serverUrl: event.value });
+    case 'api-key-edited':
+      return edit(s, { apiKey: event.value });
+    case 'source-picked':
+      return edit(s, { source: event.value });
+    case 'mock-set-picked':
+      return edit(s, { mockSet: event.value });
+    case 'resolution-picked':
+      return edit(s, { glassesResolution: event.value });
+    case 'window-picked':
+      return edit(s, { windowMs: event.value });
+    case 'recording-picked':
+      return edit(s, { storeLandmarks: event.value });
+    case 'save-pressed': {
+      const urlError = validateServerUrl(s.draft.serverUrl);
+      if (urlError) return [{ ...s, urlError }, []];
+      const draft = { ...s.draft, serverUrl: normalizeServerUrl(s.draft.serverUrl), apiKey: s.draft.apiKey.trim() };
+      return [{ ...s, urlError }, [{ type: 'save-settings', draft }]];
+    }
+    case 'check-pressed': {
+      const urlError = validateServerUrl(s.draft.serverUrl);
+      if (urlError) return [{ ...s, urlError }, []];
+      if (s.check.status === 'checking') return [s, []];
+      const id = s.nextCheckId;
+      return [
+        { ...s, urlError, check: { status: 'checking', id }, nextCheckId: id + 1 },
+        [{ type: 'test-connection', id, serverUrl: normalizeServerUrl(s.draft.serverUrl), apiKey: s.draft.apiKey }],
+      ];
+    }
+    case 'check-finished':
+      if (s.check.status !== 'checking' || s.check.id !== event.id) return [s, []];
+      return [{ ...s, check: { status: 'done', result: event.result } }, []];
+    default: {
+      const unhandled: never = event;
+      return [s, unhandled];
+    }
+  }
+}
