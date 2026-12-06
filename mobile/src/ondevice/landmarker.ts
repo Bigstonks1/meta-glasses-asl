@@ -29,8 +29,11 @@ const POSE = 33;
 const HAND = 21;
 const FACE = 468;
 
-function points(values: unknown, n: number, dims: 3 | 4): number[][] | null {
-  if (!Array.isArray(values) || values.length !== n * dims) return null;
+/** `raw` is flat ([x, y, z, ...]) or one array per point (the iOS module gives the pose that way). */
+function points(raw: unknown, n: number, dims: 3 | 4): number[][] | null {
+  if (!Array.isArray(raw)) return null;
+  const values: unknown[] = raw.every(Array.isArray) ? raw.flat() : raw;
+  if (values.length !== n * dims) return null;
   if (!values.every((v): v is number => typeof v === 'number' && Number.isFinite(v))) return null;
   return Array.from({ length: n }, (_, i) => values.slice(i * dims, (i + 1) * dims));
 }

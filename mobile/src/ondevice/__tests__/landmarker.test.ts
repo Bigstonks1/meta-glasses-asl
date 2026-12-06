@@ -33,3 +33,11 @@ test('a part with the wrong point count or a non-number is treated as missing', 
 test('a result without an image size is rejected', () => {
   expect(() => parseDetection({ pose: flat(33, 4) }, 0)).toThrow('no image size');
 });
+
+test('a pose given as one array per point (the iOS module) is read like a flat one', () => {
+  const nested = Array.from({ length: 33 }, (_, i) => [i / 100, 0.5, -0.7, 0.99]);
+
+  const d = parseDetection({ width: 360, height: 640, pose: nested }, 42);
+
+  expect(d.frame?.pose).toEqual(nested);
+});
