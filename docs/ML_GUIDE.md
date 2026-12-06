@@ -106,8 +106,8 @@ All numbers come from the generated tables in `docs/results/` (follow the links 
 | Model | Clean top-1 | `glasses_like` top-1 | Source |
 |---|---:|---:|---|
 | ST-GCN (27 keypoints) | 73.7 | 52.5 | [e2](results/e2/) |
-| `transformer-hpl-v1` (**currently served**) | 81.6 | 59.5 | [e2](results/e2/) |
-| `transformer-hpl-vidaug-v1` (trained on degraded video too) | 84.2 | 72.1 | [e3](results/e3/) |
+| `transformer-hpl-v1` (served until 2026-12-05) | 81.6 | 59.5 | [e2](results/e2/) |
+| `transformer-hpl-vidaug-v1` (trained on degraded video too; **served since 2026-12-05**, τ 0.9530) | 84.2 | 72.1 | [e3](results/e3/) |
 | Kaggle ISLR 1st-place architecture, fine-tuned from its Kaggle weights on our data | 90.2 | 75.2 | [retrain](results/retrain/summary.md) |
 
 - `glasses_like` is a **simulation** (degraded ASL Citizen video), not real glasses frames.
