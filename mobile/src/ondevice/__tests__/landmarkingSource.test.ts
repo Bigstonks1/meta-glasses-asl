@@ -47,17 +47,30 @@ test('frames reach the caller in capture order with their landmarks, all before 
   const s = withLandmarks(source, landmarker);
 
   await s.startStream((f) => got.push(f), () => {});
-  [0, 1, 2, 3].forEach(emit);
+  [0, 1, 2].forEach(emit);
   await s.stopStream();
 
   expect(got.map((f) => [f.t_ms, f.landmarks === null])).toEqual([
     [0, false],
     [1, true],
     [2, false],
-    [3, true],
   ]);
   expect(got[0].size).toEqual([360, 640]);
   expect(resets()).toBe(1);
+});
+
+test('frames that arrive while the detector is behind are dropped and released, so stopping stays quick', async () => {
+  const { landmarker } = fakeLandmarker({ delayMs: (i) => (i === 0 ? 30 : 0) });
+  const { source, emit, released } = pushSource();
+  const got: number[] = [];
+  const s = withLandmarks(source, landmarker);
+
+  await s.startStream((f) => got.push(f.t_ms), () => {});
+  [0, 1, 2, 3, 4].forEach(emit);
+  await s.stopStream();
+
+  expect(got).toEqual([0, 1, 2]);
+  expect(released.map((f) => f.t_ms)).toEqual([3, 4]);
 });
 
 test('a detection failure stops the stream once and releases the frames it drops', async () => {

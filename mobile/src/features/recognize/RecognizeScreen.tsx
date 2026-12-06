@@ -14,8 +14,8 @@ import { useFadeIn } from '../../ui/useFadeIn';
 import { useNow } from '../../ui/useNow';
 import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
-import type { Settings } from '../settings/settings';
-import { AlwaysListening, AlwaysToggle, stopNotice } from '../stream/AlwaysListeningView';
+import type { Inference, Settings } from '../settings/settings';
+import { AlwaysListening, AlwaysToggle, stopNotice, whereFramesGo } from '../stream/AlwaysListeningView';
 import { useAlwaysListening } from '../stream/useAlwaysListening';
 import { CameraPreview } from './CameraPreview';
 import { GlassesPreview } from './GlassesPreview';
@@ -131,9 +131,14 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
         ) : null}
         {settings.source === 'mock' && overlay ? <LandmarkPanel /> : null}
         {streamOn ? (
-          <AlwaysListening state={always.state} />
+          <AlwaysListening state={always.state} inference={settings.inference} />
         ) : state.phase === 'capturing' ? (
-          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
+          <Capturing
+            startedAt={state.startedAt}
+            windowMs={settings.windowMs}
+            saving={settings.storeLandmarks}
+            inference={settings.inference}
+          />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
@@ -245,10 +250,12 @@ export function Capturing({
   startedAt,
   windowMs = MAX_WINDOW_MS,
   saving = false,
+  inference = 'server',
 }: {
   startedAt?: number;
   windowMs?: number;
   saving?: boolean;
+  inference?: Inference;
 }) {
   const reduceMotion = useReduceMotion();
   const now = useNow(100);
@@ -259,8 +266,8 @@ export function Capturing({
     <View style={styles.heroBlock} testID="recognizing" accessibilityLiveRegion="assertive">
       <Text style={[styles.lead, styles.onLive]}>
         {saving
-          ? 'The camera is on. Frames go to your laptop and are not saved; their landmarks are saved for the test set.'
-          : 'The camera is on. Frames go to your laptop and are not saved.'}
+          ? `The camera is on. ${whereFramesGo(inference)} Their landmarks are saved for the test set.`
+          : `The camera is on. ${whereFramesGo(inference)}`}
       </Text>
       <Text style={[styles.hero, styles.onLive]}>Recognizing</Text>
       <Text style={[styles.lead, styles.onLive]}>

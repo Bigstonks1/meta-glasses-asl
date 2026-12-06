@@ -4,6 +4,7 @@ import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-nat
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { useReduceMotion } from '../../ui/useReduceMotion';
 import type { StopReason, StreamState } from './streamController';
+import type { Inference } from '../settings/settings';
 
 /** Shown on the idle screen after a session ends, so the wearer knows why it stopped. */
 export function stopNotice(state: StreamState): string | undefined {
@@ -57,7 +58,17 @@ export function AlwaysToggle({
 }
 
 /** The always-on screen body: persistent indicator, auto-stop countdown, signing cue, running transcript. */
-export function AlwaysListening({ state }: { state: StreamState }) {
+/** What leaves the phone while the camera is on, for the privacy line. */
+export function whereFramesGo(inference: Inference): string {
+  switch (inference) {
+    case 'server':
+      return 'Frames go to your laptop and are not saved.';
+    case 'device_landmarks':
+      return 'Only landmarks go to your laptop. Frames stay on the phone and are not saved.';
+  }
+}
+
+export function AlwaysListening({ state, inference }: { state: StreamState; inference: Inference }) {
   const reduceMotion = useReduceMotion();
   const [now, setNow] = useState(() => Date.now());
   const [pulse] = useState(() => new Animated.Value(1));
@@ -101,7 +112,7 @@ export function AlwaysListening({ state }: { state: StreamState }) {
       </View>
 
       <Text style={[styles.lead, styles.onLive]}>
-        Frames go to your laptop and are not saved. Each sign found is spoken aloud.
+        {whereFramesGo(inference)} Each sign found is spoken aloud.
       </Text>
 
       <Text testID="signing-cue" style={[styles.cue, state.signing && styles.cueOn]}>
