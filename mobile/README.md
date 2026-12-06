@@ -58,6 +58,20 @@ Metro can serve the JS from this worktree as usual.
 
 A runtime setting (Settings screen), stored on the device. Defaults point at the Prism mock: `http://localhost:4010` (web/iOS) and `http://10.0.2.2:4010` (Android emulator). For the real server use the laptop's LAN address, e.g. `http://192.168.1.20:8001`.
 
+## Recognition on the phone
+
+With **Settings → Landmarks computed on → Phone landmarks**, the **Recognition** setting picks who
+recognizes a push window: the laptop, or the sign classifier on the phone (fp32 or int8). The
+classifier is trained on ASL Citizen data, so it is never committed or uploaded to EAS. To install it:
+
+1. Export it once (`docs/results/onnx_export/README.md`).
+2. Copy each variant into the app: from `backend/`, run
+   `uv run --group onnx python -m asl_ml.onnx_export --model-dir <artifact> --bundle-to ../mobile/assets/models/classifier/<variant>`.
+3. Reload the app. The dev client gets the model from Metro.
+
+Until then, `npm run fetch:models` writes placeholders, and the app says that the model is missing.
+Always listening and test-set recording still use the laptop.
+
 ## Phone camera
 
 expo-camera has no JS frame stream, so the source takes stills back to back, capped

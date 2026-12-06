@@ -7,6 +7,7 @@ import {
   type RecognitionResult,
   reportLatency,
   type StreamSession,
+  type StreamSessionRequest,
 } from '../../api/client';
 import type { Frame, FrameSource, StreamInfo } from '../../sources/types';
 import { TARGET_FPS } from '../../sources/types';
@@ -26,6 +27,20 @@ export const REQUEST_TIMEOUT_MS = 20000;
 
 /** How a capture window ends: the wearer finished the sign, or it was abandoned (app left the screen). */
 export type StopReason = 'finish' | 'cancel';
+
+/** Who keeps a window session: the server (default), or the phone when it recognizes the sign itself. */
+export type Sessions = {
+  create(request: StreamSessionRequest, timeoutMs: number): Promise<StreamSession>;
+  /** Abandons a session that was created but not used. Never throws. */
+  drop(session: StreamSession): void;
+};
+
+export function serverSessions(client: ApiClient): Sessions {
+  return {
+    create: (request, timeoutMs) => createStreamSession(client, request, timeoutMs),
+    drop: (s) => void endStreamSession(client, s.session_id).catch(() => {}),
+  };
+}
 
 /** Thrown when the source cannot stream frames during the window; nothing was sent. */
 class StreamUnavailableError extends Error {}
@@ -52,6 +67,8 @@ export type RecognitionDeps<F extends Frame = Frame> = {
   network?: LatencyReport['network'];
   /** How a window session's chunks travel once it exists (Settings.transport). Default: HTTP. */
   channel?: OpenChannel;
+  /** Where window sessions live. Default: the server. */
+  sessions?: Sessions;
   /** Called once the source is capturing (after camera start-up), when the window's clock starts. */
   onWindowOpen?: () => void;
   /** Called once the window is closed and frames are being sent. */
@@ -145,9 +162,9 @@ async function duringCapture<F extends Frame>(
   const timeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   const { client, source, uploader } = deps;
 
+  const sessions = deps.sessions ?? serverSessions(client);
   const captureStart = now();
-  const sessionRequest = createStreamSession(
-    client,
+  const sessionRequest = sessions.create(
     {
       client_session_id: deps.sessionId,
       source: source.kind,
@@ -159,7 +176,7 @@ async function duringCapture<F extends Frame>(
     timeoutMs,
   );
   sessionRequest.catch(() => {}); // awaited below
-  const dropSession = (s: StreamSession) => void endStreamSession(client, s.session_id).catch(() => {});
+  const dropSession = (s: StreamSession) => sessions.drop(s);
 
   const frames: F[] = []; // every frame handed out; released at the end
   let pending: F[] = [];

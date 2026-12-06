@@ -1,7 +1,7 @@
 import { fakeServer } from '../../../test/fakeServer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { DEFAULT_SETTINGS, loadSettings, normalizeServerUrl, saveSettings, validateServerUrl } from '../settings';
+import { DEFAULT_SETTINGS, loadSettings, normalizeServerUrl, phoneModel, saveSettings, validateServerUrl } from '../settings';
 import { testConnection } from '../testConnection';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -44,12 +44,14 @@ describe('stored settings', () => {
         network: 'hotspot',
         apiKey: 42,
         transport: 'websocket',
+        classifier: 'phone_fp16',
       }),
     );
 
     const loaded = await loadSettings();
 
     expect(loaded).toEqual({ ...DEFAULT_SETTINGS, serverUrl: 'http://192.168.0.15:8001', network: 'hotspot', transport: 'websocket' });
+    expect(DEFAULT_SETTINGS.classifier).toBe('laptop');
     expect(DEFAULT_SETTINGS.transport).toBe('http');
   });
 
@@ -89,5 +91,20 @@ describe('test connection', () => {
     const check = await testConnection('http://10.0.2.2:8001', '', down);
     expect(check.ok).toBe(false);
     expect(check.text).toContain("Can't reach http://10.0.2.2:8001");
+  });
+});
+
+describe('recognition on the phone', () => {
+  const phone = { ...DEFAULT_SETTINGS, inference: 'device_landmarks' as const };
+
+  it('runs the picked model when the phone computes the landmarks', () => {
+    expect(phoneModel({ ...phone, classifier: 'phone_fp32' })).toBe('fp32');
+    expect(phoneModel({ ...phone, classifier: 'phone_int8' })).toBe('int8');
+    expect(phoneModel({ ...phone, classifier: 'laptop' })).toBeNull();
+  });
+
+  it('leaves the sign to the laptop when the laptop computes landmarks or saves them for the test set', () => {
+    expect(phoneModel({ ...DEFAULT_SETTINGS, classifier: 'phone_fp32' })).toBeNull();
+    expect(phoneModel({ ...phone, classifier: 'phone_fp32', storeLandmarks: true })).toBeNull();
   });
 });
