@@ -1,4 +1,5 @@
-"""Dev-only live debug window: what the model received for the latest /v1/recognize/frames.
+"""Dev-only live debug window: what the model received for the latest push recognition
+(/v1/recognize/frames, or a window session finished with /v1/sessions/{id}/recognize).
 
 Enabled only by ASL_DEBUG_VIEW=1 (read once by create_app). Off: no thread, no window, no cost.
 

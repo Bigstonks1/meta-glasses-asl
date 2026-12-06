@@ -28,6 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
+from PIL import Image
 
 from asl_ml.landmarks import Landmarks
 from asl_ml.preprocess import correct_aspect
@@ -111,6 +112,7 @@ class WindowSession:
     last_t: int = -1
     seen_seqs: set[int] = field(default_factory=set)
     hands_in_view: bool | None = None
+    images: list[Image.Image] = field(default_factory=list)  # kept only for the debug viewer
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -127,6 +129,8 @@ class WindowResult:
     result: RecognitionResult
     landmarks: Landmarks
     frame_size: tuple[int, int]
+    images: list[Image.Image]  # empty unless the debug viewer is on
+    model_input: np.ndarray | None
 
 
 def _check_increasing(timestamps: list[int]) -> None:
@@ -254,6 +258,8 @@ class SessionManager:
         landmarks_ms = _ms(t1)
         s.frame_size = s.frame_size or images[0].size
         s.raw = lm if s.raw is None else _concat(s.raw, lm)
+        if self.on_chunk is not None:
+            s.images.extend(images)
         s.last_t = int(lm.t_ms[-1])
         s.hands_in_view = bool(lm.hands_detected()[-1])
         return decode_ms, landmarks_ms
@@ -276,10 +282,10 @@ class SessionManager:
                 n = 0 if s.raw is None else len(s.raw)
                 if s.raw is None or s.frame_size is None or n < MIN_WINDOW_FRAMES:
                     raise ValueError(f"Need at least {MIN_WINDOW_FRAMES} frames, got {n}")
-                result, _ = self.service.classify_window(
+                result, model_input = self.service.classify_window(
                     s.raw, s.frame_size, s.request.top_k, t0, decode_ms, landmarks_ms
                 )
-                return WindowResult(s.request, result, s.raw, s.frame_size)
+                return WindowResult(s.request, result, s.raw, s.frame_size, s.images, model_input)
         finally:
             _close([s])
 
