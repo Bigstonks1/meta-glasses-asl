@@ -23,8 +23,14 @@ export function fakeServer(opts: { result?: RecognitionResult; healthStatus?: nu
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const req = input instanceof Request ? input : new Request(input, init);
     const path = new URL(req.url).pathname;
-    const isJson = req.headers.get('content-type')?.includes('application/json');
-    const body = req.method === 'POST' && isJson ? await req.json() : undefined;
+    const type = req.headers.get('content-type') ?? '';
+    let body: unknown;
+    if (req.method === 'POST' && type.includes('application/json')) body = await req.json();
+    if (req.method === 'POST' && type.includes('multipart/form-data')) {
+      // Records the multipart `meta` part. RN's FormData type has no get(); Node's (undici) has.
+      const form = (await req.clone().formData()) as unknown as { get(name: string): unknown };
+      body = { meta: JSON.parse(String(form.get('meta'))) };
+    }
     calls.push({ method: req.method, path, headers: req.headers, body });
 
     const json = (status: number, data: unknown) =>
@@ -48,15 +54,18 @@ export function fakeServer(opts: { result?: RecognitionResult; healthStatus?: nu
     if (path === '/v1/recognize/frames') return json(200, opts.result ?? RESULT);
     if (path === '/v1/telemetry/latency') return new Response(null, { status: 204 });
     if (path === '/v1/sessions' && req.method === 'POST') {
+      const window = (body as { mode?: string }).mode === 'window';
       return json(201, {
         session_id: 'sess-1',
         model_id: 'test-model',
+        mode: window ? 'window' : 'stream',
         idle_timeout_s: 10,
         max_session_s: 120,
         max_chunk_frames: 45,
-        recommended_chunk_ms: 2000,
+        recommended_chunk_ms: window ? 10 : 2000,
       });
     }
+    if (path === '/v1/sessions/sess-1/recognize') return json(200, opts.result ?? RESULT);
     const chunk = { session_id: 'sess-1', request_id: 'chunk-1', segments: [], signing: false, model_id: 'test-model', timings: { total_server_ms: 50 } };
     if (path === '/v1/sessions/sess-1/frames') return json(200, chunk);
     if (path === '/v1/sessions/sess-1' && req.method === 'DELETE') return json(200, chunk);

@@ -2,7 +2,7 @@ import { createApiClient, type RecognitionResult } from '../../../api/client';
 import type { Capture, FrameSource } from '../../../sources/types';
 import { fakeServer, RESULT } from '../../../test/fakeServer';
 import { describeResult } from '../describeResult';
-import { CancelledError, capFrames, runRecognition } from '../runRecognition';
+import { CancelledError, capFrames, recognizeAfterCapture } from '../runRecognition';
 
 jest.mock('../../../api/appendJpeg', () => ({ appendJpeg: jest.fn(async () => 500) }));
 
@@ -42,14 +42,14 @@ function setup(result?: RecognitionResult) {
   return { server, client, speak };
 }
 
-describe('runRecognition', () => {
+describe('recognizeAfterCapture', () => {
   it('captures, sends, speaks exactly speak_text, and reports latency', async () => {
     const { server, client, speak } = setup();
     const source = fakeSource(20);
     const onSending = jest.fn();
     const onResult = jest.fn();
 
-    const outcome = await runRecognition(
+    const outcome = await recognizeAfterCapture(
       { client, source, sessionId: SESSION, speak, now: tickingClock(), newId: () => 'c-1', onSending, onResult },
       Promise.resolve(), // wearer tapped stop immediately
     );
@@ -86,7 +86,7 @@ describe('runRecognition', () => {
       predictions: [{ ...RESULT.predictions[0], score: 0.31 }],
     };
     const { client, speak } = setup(low);
-    const outcome = await runRecognition(
+    const outcome = await recognizeAfterCapture(
       { client, source: fakeSource(10), sessionId: SESSION, speak },
       Promise.resolve(),
     );
@@ -99,7 +99,7 @@ describe('runRecognition', () => {
     const { client, speak } = setup();
     const never = new Promise<void>(() => {});
     const t0 = Date.now();
-    const outcome = await runRecognition(
+    const outcome = await recognizeAfterCapture(
       { client, source: fakeSource(10), sessionId: SESSION, speak, maxWindowMs: 50 },
       never,
     );
@@ -110,7 +110,7 @@ describe('runRecognition', () => {
 
   it('omits tts_start when speech never started', async () => {
     const { client } = setup();
-    const outcome = await runRecognition(
+    const outcome = await recognizeAfterCapture(
       { client, source: fakeSource(10), sessionId: SESSION, speak: async () => undefined },
       Promise.resolve(),
     );
@@ -122,7 +122,7 @@ describe('runRecognition', () => {
     const { server, client, speak } = setup();
     const cleanup = jest.fn(async () => {});
     await expect(
-      runRecognition({ client, source: fakeSource(3, { cleanup }), sessionId: SESSION, speak }, Promise.resolve()),
+      recognizeAfterCapture({ client, source: fakeSource(3, { cleanup }), sessionId: SESSION, speak }, Promise.resolve()),
     ).rejects.toThrow('Only 3 frames were captured');
     expect(server.calls).toHaveLength(0);
     expect(cleanup).toHaveBeenCalled();
@@ -138,7 +138,7 @@ describe('runRecognition', () => {
           ? Promise.reject(new TypeError('offline'))
           : fakeServer().fetch(input)) as typeof fetch,
     });
-    const outcome = await runRecognition(
+    const outcome = await recognizeAfterCapture(
       { client: failing, source: fakeSource(10), sessionId: SESSION, speak },
       Promise.resolve(),
     );
@@ -149,10 +149,10 @@ describe('runRecognition', () => {
   });
 });
 
-describe('runRecognition robustness', () => {
+describe('recognizeAfterCapture robustness', () => {
   it('labels telemetry with the network when one is set', async () => {
     const { server, client, speak } = setup();
-    const outcome = await runRecognition(
+    const outcome = await recognizeAfterCapture(
       { client, source: fakeSource(10), sessionId: SESSION, speak, network: 'hotspot' },
       Promise.resolve('finish'),
     );
@@ -175,7 +175,7 @@ describe('runRecognition robustness', () => {
     const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch });
     const speak = jest.fn(async () => 1);
     for (const storeLandmarks of [undefined, true]) {
-      const outcome = await runRecognition(
+      const outcome = await recognizeAfterCapture(
         { client, source: fakeSource(10), sessionId: SESSION, speak, storeLandmarks },
         Promise.resolve('finish'),
       );
@@ -189,7 +189,7 @@ describe('runRecognition robustness', () => {
     const cleanup = jest.fn(async () => {});
     const onSending = jest.fn();
     await expect(
-      runRecognition(
+      recognizeAfterCapture(
         { client, source: fakeSource(20, { cleanup }), sessionId: SESSION, speak, onSending },
         Promise.resolve('cancel'),
       ),
@@ -207,7 +207,7 @@ describe('runRecognition robustness', () => {
       new Promise((_, reject) => input.signal.addEventListener('abort', () => reject(new Error('aborted'))))) as typeof fetch;
     const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: hanging });
     await expect(
-      runRecognition(
+      recognizeAfterCapture(
         { client, source: fakeSource(10), sessionId: SESSION, speak, requestTimeoutMs: 30 },
         Promise.resolve(),
       ),
@@ -220,7 +220,7 @@ describe('runRecognition robustness', () => {
     const offline = (async () => Promise.reject(new TypeError('Network request failed'))) as typeof fetch;
     const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: offline });
     await expect(
-      runRecognition({ client, source: fakeSource(10), sessionId: SESSION, speak }, Promise.resolve()),
+      recognizeAfterCapture({ client, source: fakeSource(10), sessionId: SESSION, speak }, Promise.resolve()),
     ).rejects.toThrow('Could not reach the server');
     expect(speak).not.toHaveBeenCalled();
   });

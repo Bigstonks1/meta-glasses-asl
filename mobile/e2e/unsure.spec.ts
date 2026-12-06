@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import { UNSURE_API } from '../playwright.config';
-import { listenOnce, openWith, spoken } from './helpers';
+import { isChunk, isWindowFinish, listenOnce, openWith, spoken } from './helpers';
 
 // Unsure results, the signer view, and robustness, on the Prism mock.
 const FALLBACK = "Sorry, I didn't catch that.";
@@ -57,14 +57,16 @@ test('recognized: the signer view shows the word in large type', async ({ page }
 test('extra taps while a request is in flight send nothing more', async ({ page }) => {
   await openWith(page);
   let requests = 0;
-  await page.route('**/v1/recognize/frames', async (route) => {
+  await page.route('**/v1/sessions/*/recognize', async (route) => {
     requests++;
     await new Promise((r) => setTimeout(r, 1000)); // keep the request in flight
     await route.continue();
   });
 
+  const chunk = page.waitForRequest((r) => isChunk(r.url()));
   await page.getByTestId('listen-button').click();
   await expect(page.getByTestId('recognizing')).toBeVisible();
+  await chunk;
   await page.getByTestId('listen-button').click(); // Finish now
   await expect(page.getByTestId('listen-button')).toHaveText('Working');
   await page.getByTestId('listen-button').click({ force: true });
@@ -96,7 +98,7 @@ test('leaving the app during the window cancels it and sends nothing', async ({ 
   await openWith(page);
   let requests = 0;
   page.on('request', (r) => {
-    if (r.url().endsWith('/v1/recognize/frames')) requests++;
+    if (isWindowFinish(r.url()) || r.url().endsWith('/v1/recognize/frames')) requests++;
   });
 
   await page.getByTestId('listen-button').click();

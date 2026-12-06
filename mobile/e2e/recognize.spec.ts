@@ -1,5 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 
+import { isChunk, isWindowFinish } from './helpers';
+
 // Record what the app asks the browser to speak, and fire onstart so the app
 // can timestamp tts_start (headless Chromium has no voices).
 async function stubSpeech(page: Page) {
@@ -25,12 +27,14 @@ test('shows the server health indicator', async ({ page }) => {
 test('mock recognize flow shows top guesses, status, and speaks speak_text', async ({ page }) => {
   await expect(page.getByTestId('source-label')).toContainText('Sample frames');
 
-  const recognizeRequest = page.waitForRequest((r) => r.url().endsWith('/v1/recognize/frames'));
+  const recognizeRequest = page.waitForRequest((r) => isWindowFinish(r.url()));
+  const chunk = page.waitForRequest((r) => isChunk(r.url()));
   const telemetryResponse = page.waitForResponse((r) => r.url().endsWith('/v1/telemetry/latency'));
 
   await page.getByTestId('listen-button').click();
   await expect(page.getByTestId('recognizing')).toBeVisible();
   await expect(page.getByTestId('listen-button')).toHaveText('Finish now');
+  await chunk; // frames go out while the window is open
   await page.getByTestId('listen-button').click(); // end the window early
 
   const request = await recognizeRequest;

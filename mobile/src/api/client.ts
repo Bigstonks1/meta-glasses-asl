@@ -14,6 +14,7 @@ export type StreamSessionRequest = components['schemas']['StreamSessionRequest']
 export type StreamSession = components['schemas']['StreamSession'];
 export type StreamChunkMeta = components['schemas']['StreamChunkMeta'];
 export type StreamChunkResult = components['schemas']['StreamChunkResult'];
+export type WindowFinishMeta = components['schemas']['WindowFinishMeta'];
 export type Segment = components['schemas']['Segment'];
 
 export type ApiClient = ReturnType<typeof createApiClient>;
@@ -134,6 +135,27 @@ export async function postStreamChunk(
   const { form, payloadBytes } = await framesForm(meta, frames);
   const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
     client.POST('/v1/sessions/{session_id}/frames', {
+      params: { path: { session_id: sessionId } },
+      body: { meta, frames: frames.map((f) => f.uri) },
+      bodySerializer: () => form,
+      signal,
+    }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return { result: data, payloadBytes };
+}
+
+/** POST /v1/sessions/{id}/recognize as multipart: the last frames of a window session; ends the session. */
+export async function finishWindowSession(
+  client: ApiClient,
+  sessionId: string,
+  meta: WindowFinishMeta,
+  frames: FrameUpload[],
+  timeoutMs = 20000,
+): Promise<{ result: RecognitionResult; payloadBytes?: number }> {
+  const { form, payloadBytes } = await framesForm(meta, frames);
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.POST('/v1/sessions/{session_id}/recognize', {
       params: { path: { session_id: sessionId } },
       body: { meta, frames: frames.map((f) => f.uri) },
       bodySerializer: () => form,

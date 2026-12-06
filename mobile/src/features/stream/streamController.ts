@@ -68,7 +68,7 @@ export type StreamHandle = {
 };
 
 /** Measured fps of a chunk from its timestamps, clamped to the contract's (0, 60]. */
-function chunkFps(frames: Frame[], fallback: number): number {
+export function chunkFps(frames: Frame[], fallback: number): number {
   const span = frames.length > 1 ? (frames[frames.length - 1].t_ms - frames[0].t_ms) / 1000 : 0;
   const fps = span > 0 ? (frames.length - 1) / span : fallback;
   return Math.round(Math.min(60, Math.max(0.1, fps)) * 10) / 10;
@@ -244,9 +244,9 @@ export function startStreamSession(deps: StreamDeps): StreamHandle {
     return stopping;
   }
 
-  (async () => {
+  void (async () => {
     try {
-      session = await api.createSession({ source: source.kind, fps: TARGET_FPS, top_k: TOP_K, client_session_id: newId() });
+      session = await api.createSession({ source: source.kind, fps: TARGET_FPS, top_k: TOP_K, store_landmarks: false, client_session_id: newId() });
       if (!stopRequested) {
         const info = await source.startStream(onFrame, (e) => void stop('error', e.message));
         fps = info.fps;
