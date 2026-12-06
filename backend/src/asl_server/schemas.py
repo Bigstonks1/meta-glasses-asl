@@ -228,6 +228,10 @@ class WsFramesHeader(BaseModel):
     source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
 
 
+class WsLandmarks(StreamLandmarksChunk):
+    type: Literal["landmarks"]
+
+
 class WsFinish(BaseModel):
     type: Literal["finish"]
     seq: int = Field(ge=0)

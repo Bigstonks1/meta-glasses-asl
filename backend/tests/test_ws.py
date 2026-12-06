@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 from fastapi.testclient import TestClient
-from helpers import BLACK, FIXTURE_MODEL, MOVING, STILL, jpeg
+from helpers import BLACK, FIXTURE_MODEL, MOVING, STILL, jpeg, landmarks_body
 from openapi_schema_validator import OAS31Validator
 from starlette.websockets import WebSocketDisconnect
 from test_debug_view import RecordingViewer
@@ -189,3 +189,42 @@ def test_a_server_failure_sends_internal_and_closes_with_1011(client, monkeypatc
     assert error["code"] == "internal" and "extractor" not in error["message"]
     assert closed.value.code == 1011
     assert client.delete(f"/v1/sessions/{sid}").status_code == 404
+
+
+def test_device_landmarks_over_the_socket_give_the_one_request_result(client):
+    sid = open_session(client, "window")
+    frames = landmarks_body(n=16)["frames"]
+
+    with client.websocket_connect(f"/v1/sessions/{sid}/ws") as ws:
+        for seq, part in enumerate((frames[:8], frames[8:])):
+            msg = {
+                "type": "landmarks",
+                "seq": seq,
+                "fps": 15,
+                "frames": part,
+                "source_resolution": [360, 640],
+            }
+            ws.send_text(json.dumps(msg))
+            assert check(ws.receive_json())["type"] == "chunk_result"
+        ws.send_text(json.dumps({"type": "finish", "seq": 2}))
+        result = check(ws.receive_json())
+
+    whole = client.post(
+        "/v1/recognize/landmarks", json=landmarks_body(n=16, top_k=3, source_resolution=[360, 640])
+    ).json()
+    assert result["type"] == "result"
+    assert {k: result[k] for k in KEYS} == {k: whole[k] for k in KEYS}
+
+
+def test_landmarks_after_frames_on_one_socket_are_rejected_and_the_session_stays_open(client):
+    sid = open_session(client)
+
+    with client.websocket_connect(f"/v1/sessions/{sid}/ws") as ws:
+        send_frames(ws, 0, MOVING * 2, 0)
+        msg = {"type": "landmarks", "seq": 1, "fps": 15, "frames": landmarks_body(n=2)["frames"]}
+        ws.send_text(json.dumps(msg))
+        error = check(ws.receive_json())
+        ok = send_frames(ws, 1, MOVING * 2, 4 * 66)
+
+    assert error["code"] == "bad_request" and "frames" in error["message"]
+    assert ok["type"] == "chunk_result"

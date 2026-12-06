@@ -73,6 +73,7 @@ from asl_server.schemas import (
     WindowFinishMeta,
     WsFinish,
     WsFramesHeader,
+    WsLandmarks,
 )
 from asl_server.stream import SessionManager, SessionNotFound, StreamSettings, WindowSession
 
@@ -536,7 +537,22 @@ def create_app(
                         await ws.close(1000)
                         return
                     elif kind == "landmarks":
-                        await reject("not_implemented", "Device landmarks over the socket: not yet")
+                        c = WsLandmarks.model_validate(msg)
+                        if len(c.frames) > sessions.settings.max_chunk_frames:
+                            await reject(
+                                "payload_too_large",
+                                f"At most {sessions.settings.max_chunk_frames} frames",
+                            )
+                            continue
+                        outcome = await run_in_threadpool(
+                            sessions.process_landmarks,
+                            session,
+                            c.seq,
+                            from_frames(c.frames),
+                            _size(c.source_resolution),
+                        )
+                        r = _chunk_result(call, session_id, outcome, c.seq, c.client_request_id)
+                        await ws.send_json({"type": "chunk_result", **_dump(r)})
                     else:
                         raise ValueError("type must be frames, landmarks or finish")
                 except (json.JSONDecodeError, ValidationError, ValueError) as e:
