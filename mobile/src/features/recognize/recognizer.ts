@@ -1,22 +1,19 @@
 import type { LatencyReport, RecognitionResult } from '../../api/client';
 import { CancelledError, type RecognitionOutcome, type StopReason } from './runRecognition';
 
-export type Phase = 'idle' | 'capturing' | 'sending' | 'done' | 'error';
+export type RecognizeState =
+  /** `notice` is shown after a cancelled window. */
+  | { phase: 'idle'; notice?: string }
+  /** `startedAt`: epoch ms when the window opened (for the countdown); unset while the camera starts. */
+  | { phase: 'capturing'; startedAt?: number }
+  | { phase: 'sending' }
+  /** The answer is shown and speech is starting; taps are ignored. */
+  | { phase: 'answered'; result: RecognitionResult }
+  /** `latency`: client timestamps for `result` (debug line). */
+  | { phase: 'done'; result: RecognitionResult; latency: LatencyReport; fps: number }
+  | { phase: 'error'; error: string };
 
-export type RecognizeState = {
-  phase: Phase;
-  result?: RecognitionResult;
-  error?: string;
-  /** Shown on the idle screen after a cancelled window. */
-  notice?: string;
-  /** Client timestamps for `result`, once speech has started (debug line). */
-  latency?: LatencyReport;
-  fps?: number;
-  /** Epoch ms when the current window opened (for the countdown); unset while the camera starts. */
-  startedAt?: number;
-  /** True from the answer until speech has started; taps are ignored meanwhile. */
-  speaking?: boolean;
-};
+export type Phase = RecognizeState['phase'];
 
 /** A finished attempt: an outcome, or the error message shown. Cancelled windows don't settle. */
 export type Settled = { ok: true; outcome: RecognitionOutcome } | { ok: false; error: string };
@@ -73,7 +70,7 @@ export function createRecognizer(onChange: (state: RecognizeState) => void, now:
           stop = null;
           set({ phase: 'sending' });
         },
-        onResult: (result) => set({ phase: 'done', result, speaking: true }),
+        onResult: (result) => set({ phase: 'answered', result }),
       })
         .then(
           (outcome) => {

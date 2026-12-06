@@ -34,6 +34,8 @@ export type Batch = { id: string; target: number; trials: Trial[] };
 
 export const newBatch = (target = 50): Batch => ({ id: uuidv4(), target, trials: [] });
 
+const NETWORKS = ['wifi', 'hotspot', 'tunnel', 'unknown'] as const satisfies readonly Network[];
+
 const NETWORK_LABELS: Record<Network, string> = {
   wifi: 'Wi-Fi',
   hotspot: 'Hotspot',
@@ -74,7 +76,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
   const insets = useSafeAreaInsets();
 
   const live = state.phase === 'capturing';
-  const working = state.phase === 'sending' || !!state.speaking;
+  const working = state.phase === 'sending' || state.phase === 'answered';
   const busy = live || working;
   const summary = summarize(batch.trials);
   const done = summary.valid >= batch.target;
@@ -87,7 +89,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
     ? 'Finish now'
     : state.phase === 'sending'
       ? 'Working'
-      : state.speaking
+      : state.phase === 'answered'
         ? 'Speaking'
         : `Run trial ${batch.trials.length + 1}`;
   const csv = () => toCsv(batch.trials, batch.id);
@@ -110,7 +112,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
         {settings.storeLandmarks ? <RecordingBanner /> : null}
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
-        {live ? (
+        {state.phase === 'capturing' ? (
           <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
         ) : (
           <>
@@ -153,7 +155,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
               <Text testID="trial-error" style={styles.error}>
                 Trial {batch.trials.length} failed and is not counted: {state.error}
               </Text>
-            ) : state.notice ? (
+            ) : state.phase === 'idle' && state.notice ? (
               <Text testID="notice-text" style={styles.text}>
                 {state.notice}
               </Text>
@@ -162,7 +164,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
             <View style={styles.block}>
               <Text style={styles.label}>Network</Text>
               <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Network">
-                {(Object.keys(NETWORK_LABELS) as Network[]).map((n) => (
+                {NETWORKS.map((n) => (
                   <Pressable
                     key={n}
                     testID={`network-${n}`}
