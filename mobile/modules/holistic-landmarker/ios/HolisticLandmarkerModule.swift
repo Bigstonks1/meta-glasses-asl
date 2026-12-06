@@ -40,7 +40,7 @@ public class HolisticLandmarkerModule: Module {
         "width": Int(size.width),
         "height": Int(size.height),
         "pose": result.poseLandmarks.isEmpty
-          ? nil : result.poseLandmarks.flatMap { [$0.x, $0.y, $0.z, $0.visibility?.floatValue ?? 0] },
+          ? nil : result.poseLandmarks.flatMap { [$0.x, $0.y, $0.z, $0.visibility ?? 0] },
         "leftHand": Self.flat(result.leftHandLandmarks),
         "rightHand": Self.flat(result.rightHandLandmarks),
         "face": Self.flat(Array(result.faceLandmarks.prefix(468))),
@@ -55,7 +55,7 @@ public class HolisticLandmarkerModule: Module {
 
   private func create() throws {
     guard let path = modelPath else { throw NotLoadedException() }
-    let options = HolisticLandmarkerOptions()
+    var options = HolisticLandmarkerOptions()
     options.baseOptions.modelAssetPath = path
     options.runningMode = .video
     landmarker = try HolisticLandmarker(options: options)
