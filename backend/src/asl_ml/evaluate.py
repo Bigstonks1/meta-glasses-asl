@@ -42,6 +42,7 @@ from asl_ml.data import (
     read_split,
 )
 from asl_ml.landmarks import Landmarks, load_frame_size, load_npz
+from asl_ml.model_file import load_model
 from asl_ml.preprocess import CONFIGS_DIR, correct_aspect, model_input, parse_aspect
 from asl_ml.selective import Scored, choose_tau, softmax
 from asl_ml.train import pick_device
@@ -192,7 +193,7 @@ def main(argv=None) -> None:
     g2l = gloss_to_label(load_vocab(vocab_path))
     if len(set(g2l.values())) != len(labels):
         raise SystemExit(f"{vocab_path} has {len(set(g2l.values()))} classes, model {len(labels)}")
-    model = torch.jit.load(str(a.model_dir / "model.pt"), map_location=device).eval()
+    model = load_model(a.model_dir, device)
     out = a.out or artifacts_root(a.artifacts_root) / "eval" / cfg["model_id"]
     out.mkdir(parents=True, exist_ok=True)
 
