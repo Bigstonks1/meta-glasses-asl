@@ -48,6 +48,12 @@ Literature check done 2026-11-07 (targeted search for egocentric/wearable sign r
 - **ASL Citizen** and the Kaggle ISLR models are trained on signer-facing webcam/phone video.
 - We found **no work evaluating an ISLR model on commodity, single-camera, consumer glasses worn by an *observer*** and streamed over Bluetooth at ≤720p with adaptive quality, and few papers report **end-to-end latency**.
 
+Second check, 2026-12-05 (peer-reviewed venues 2022–2026: CVPR, ICCV, ECCV, WACV, NeurIPS, ICLR, ICML, FG, ASSETS, TACCESS, BMVC, the LREC sign-language workshop, SLTAT, ACL, EMNLP, CHI, UIST; abstracts only):
+
+- We found no paper that measures isolated sign recognition from a head-worn or glasses camera of an observer. The nearest work is studio multi-view ISLR (MM-WLAuslan, NeurIPS 2024 D&B; Dinh et al., WACV 2025; Shen et al., ICCV 2025, view synthesis), egocentric hand pose (V-HPOT, WACV 2026; EgoSSA, FG 2026, stereo ASL hand reconstruction), and an egocentric ASL tutor that trains and tests in the same view (CHI 2026).
+- We found no paper that studies abstention or threshold transfer for sign recognition. General selective-classification work (NeurIPS 2024, NeurIPS 2025, ICML 2026) is the nearest.
+- Write the claim as "we found no prior work", and cite the nearest work above.
+
 **The gap we claim (narrowed after the check):** quantify the *webcam-to-observer-glasses domain gap* for pose-based isolated sign recognition, test whether simulation-based augmentation closes it, and report the end-to-end latency of a working consumer-hardware pipeline. Don't claim to be "the first glasses ASL system". SignGlass and TransASL exist and must be cited.
 
 ## 3. Goals and non-goals
@@ -258,6 +264,13 @@ Must-achieve is met when O1 is reported (target hit, or the shortfall honestly e
 
 This prototype is a research tool for **short, low-stakes exchanges**. It is **not a replacement for qualified human interpreters** and must not be used in medical, legal, emergency, or other high-stakes settings. Isolated recognition of ~250 signs captures only a small fraction of ASL, which is a full language with its own grammar, facial grammar, and non-manual markers that this system ignores. To limit harm from misrecognition, the system stays silent or says "I didn't understand" below a calibrated confidence threshold instead of guessing. Smart glasses record bystanders, so by default the app only captures during an explicit push-to-recognize window, shows a visible recording state, processes frames in memory on a local laptop (no cloud), and does not store raw video by default. The optional always-on listening mode (FR12) is off by default on every launch and turned on explicitly by the wearer. It shows a persistent listening indicator alongside the glasses' capture LED, times out automatically, and keeps landmarks only in a per-session memory buffer that is dropped when the mode is turned off. Because it captures bystanders continuously, it is raised with the instructor as part of the IRB question. Every test recording requires written informed consent from fluent signers, and whether IRB review is required will be confirmed with the instructor before any recording. We train and test on consented datasets (ASL Citizen, optionally Sem-Lex) and deliberately avoid scraped data (WLASL). Prior work found ASL Citizen models perform unevenly across signer groups, including by estimated skin tone (Atwell et al., 2024), so we report per-signer results and, where feasible, an exploratory fairness breakdown, and we state its limits. Feedback from Deaf and ASL-fluent people will be sought on the concept and the demo, and recorded in the final report.
 
+Added 2026-12-05 after the second literature check:
+
+- Deaf-led work criticizes hearing-centered "communication barrier" framing and wearable sign-to-speech devices: Desai et al., *Systemic Biases in Sign Language AI Research* (LREC sign-language workshop 2024), and Suchanek et al., *"I'm not a problem to be solved"* (ASSETS 2026, a signing-glove study that the Deaf researcher stopped). The final report cites both in its motivation and limitations, and does not present the tool as a bridge or a solution.
+- Deaf community surveys show where automatic translation is wanted and what accuracy it needs (Tran et al., ASSETS 2023 poster). ML practitioners and Deaf signers rank priorities differently (Kamikubo et al., ASSETS 2025).
+- Pose landmarks are not anonymous: Deaf experts and a classifier identified signers from skeletons (LREC sign-language workshop 2024; also EMNLP 2023 Findings). Stored landmarks (`store_landmarks: true`) are personal data, and the report must not call them anonymized.
+- The per-group breakdown uses ASL Citizen's released demographics (`asl_ml.signer_groups`, `docs/results/signer_groups/`). The 11 test signers are all Deaf, and only groups with at least 3 signers are reported. Skin tone is not in the released file, so the Atwell et al. skin-tone result is not replicated.
+
 ## 13. Course and AI relevance
 
 - **Supervised learning / classification** over spatio-temporal data: graph convolution (ST-GCN) vs. attention (transformer).
@@ -292,7 +305,7 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 2. Microsoft. *ASL Citizen baseline code (I3D, ST-GCN), MIT license, weights in releases.* https://github.com/microsoft/ASL-citizen-code
 3. Google / Kaggle. *Google – Isolated Sign Language Recognition (asl-signs), 2023.* https://www.kaggle.com/competitions/asl-signs [VERIFY data terms]
 4. *Representing Signs as Signs: One-Shot ISLR to Facilitate Functional Sign Language Technologies* (PoseFormer results on ASL Citizen). arXiv:2502.20171. [VERIFY venue]
-5. Atwell, K., Bragg, D., Alikhani, M. *Studying and Mitigating Biases in Sign Language Understanding Models.* arXiv:2410.05206, 2024.
+5. Atwell, K., Bragg, D., Alikhani, M. *Studying and Mitigating Biases in Sign Language Understanding Models.* EMNLP 2024 (main). https://aclanthology.org/2024.emnlp-main.17/
 6. *SignGlass: First-Person View Comprehensive and Generalizable ASL Translation Using Wearable Glass.* UIST 2025. https://doi.org/10.1145/3746059.3747782
 7. *TransASL: A Smart Glass Based Comprehensive ASL Recognizer in Daily Life*, 2023. [VERIFY full citation]
 8. Yan, S., Xiong, Y., Lin, D. *Spatial Temporal Graph Convolutional Networks for Skeleton-Based Action Recognition.* AAAI 2018.
@@ -301,8 +314,16 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 11. Meta. *Wearables Device Access Toolkit documentation.* https://wearables.developer.meta.com/docs/develop/dat · FAQ: https://developers.meta.com/wearables/faq
 12. *expo-meta-wearables-dat* (community Expo module, unaffiliated with Meta). npm: `@chrisgocode/expo-meta-wearables-dat`. Coverage: https://mixed-news.com/en/?p=35220
 13. Expo. *EAS Build, iOS development builds for devices.* https://docs.expo.dev/tutorial/eas/ios-development-build-for-devices/
-14. Kezar, L., et al. *The Sem-Lex Benchmark: Modeling ASL Signs and Their Phonemes.* ASSETS 2023. [VERIFY]
+14. Kezar, L., et al. *The Sem-Lex Benchmark: Modeling ASL Signs and Their Phonemes.* ASSETS 2023. https://doi.org/10.1145/3597638.3608408
 15. Boise State Registrar. *Fall 2026 Academic Calendar.* https://www.boisestate.edu/registrar/boise-state-academic-calendars/fall-2026-academic-calendar/
+16. Desai, A., et al. *Systemic Biases in Sign Language AI Research: A Deaf-Led Call to Reevaluate Research Agendas.* LREC-COLING 2024 sign-language workshop. https://aclanthology.org/2024.signlang-1.6/
+17. Suchanek, O. J., Schuegerl, V., Spiel, K. *"I'm not a problem to be solved": Trying (and Failing) to research a Signing Glove as a Deaf Person.* ASSETS 2026 (short paper). https://doi.org/10.1145/3797867.3832764
+18. Tran, N., Ladner, R. E., Bragg, D. *U.S. Deaf Community Perspectives on Automatic Sign Language Translation.* ASSETS 2023 (poster). https://doi.org/10.1145/3597638.3614507
+19. Kamikubo, R., et al. *Exploring Collaboration to Center the Deaf Community in Sign Language AI.* ASSETS 2025. https://doi.org/10.1145/3663547.3746390
+20. *Person Identification from Pose Estimates in Sign Language.* LREC-COLING 2024 sign-language workshop. https://aclanthology.org/2024.signlang-1.2/
+21. Shen et al. *Cross-View Isolated Sign Language Recognition via View Synthesis and Feature Disentanglement.* ICCV 2025.
+22. *MM-WLAuslan: Multi-View Multi-Modal Word-Level Australian Sign Language Recognition Dataset.* NeurIPS 2024 Datasets & Benchmarks.
+23. *What Does It Take to Build a Performant Selective Classifier?* NeurIPS 2025.
 
 ## 17. Open questions and decision log
 
