@@ -82,6 +82,9 @@ class LandmarksRequest(BaseModel):
     source: FrameSource
     fps: Fps
     top_k: TopK = 3
+    source_resolution: (
+        Annotated[list[Annotated[int, Field(ge=1)]], Field(min_length=2, max_length=2)] | None
+    ) = None
     # maxItems (300) is checked in the route so it can return 413 instead of 400.
     frames: list[LandmarkFrame] = Field(min_length=8)
 

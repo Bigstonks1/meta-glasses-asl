@@ -327,7 +327,11 @@ def create_app(
         svc = require_model()
         if len(body.frames) > MAX_LANDMARK_FRAMES:
             raise APIError(413, "payload_too_large", f"At most {MAX_LANDMARK_FRAMES} frames")
-        result = svc.recognize_landmarks(body.frames, body.top_k)
+        size = None
+        if body.source_resolution:
+            w, h = body.source_resolution
+            size = (w, h)
+        result = svc.recognize_landmarks(body.frames, body.top_k, size)
         return _finish(request, result, body.client_request_id)
 
     @app.post("/v1/telemetry/latency", status_code=204)
@@ -468,6 +472,14 @@ def create_app(
             raise session_not_found(e) from e
         log.info("stream session %s ended", session_id)
         return _chunk_result(request, session_id, outcome)
+
+    @app.post("/v1/sessions/{session_id}/landmarks")
+    def post_stream_landmarks(session_id: str):
+        raise APIError(501, "not_implemented", "On-device landmark chunks are a stretch goal")
+
+    @app.post("/v1/debug/compare")
+    def debug_compare_landmarks():
+        raise APIError(501, "not_implemented", "Landmark comparison is a stretch goal")
 
     @app.post("/v1/sentence")
     def compose_sentence():

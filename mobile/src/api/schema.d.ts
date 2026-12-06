@@ -91,6 +91,10 @@ export interface paths {
          * Recognize one isolated sign from a precomputed landmark sequence
          * @description Used by tests, by Kaggle-format data, and by the on-device-landmarks stretch path.
          *     Skips MediaPipe on the server.
+         *
+         *     On-device clients: send `source_resolution` (the size of the images the landmarks come from)
+         *     so the server can apply its frame-shape correction. MediaPipe Tasks gives 478 face points;
+         *     send only the first 468 (drop the iris points) or omit `face`.
          */
         post: operations["recognizeLandmarks"];
         delete?: never;
@@ -173,6 +177,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{session_id}/landmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * [Stretch] Upload the next chunk as landmarks computed on the device
+         * @description Same as `/v1/sessions/{session_id}/frames`, but the client sends MediaPipe Holistic
+         *     landmarks instead of JPEG frames (on-device landmarks, FR13). `seq` and `t_ms` follow the
+         *     same rules. A session takes either frames or landmarks: mixing them returns 400.
+         *     A window session fed with landmarks ends with `/v1/sessions/{session_id}/recognize` and
+         *     no frames.
+         */
+        post: operations["postStreamLandmarks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{session_id}/recognize": {
         parameters: {
             query?: never;
@@ -211,6 +239,30 @@ export interface paths {
         post?: never;
         /** [Stretch] Stop listening; finalizes any sign in progress and drops the buffer */
         delete: operations["endStreamSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/debug/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * [Stretch] Compare the device's landmarks with the server's on the same frames
+         * @description For checking on-device inference (FR13). The client sends one window of frames and the
+         *     landmarks it computed on those frames, one landmark frame per JPEG, in the same order.
+         *     The server runs its own MediaPipe Holistic on the frames, measures how far the two sets
+         *     of landmarks are apart, and classifies both. The server's debug viewer shows both.
+         *     The result does not change the served model or τ.
+         */
+        post: operations["debugCompareLandmarks"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -298,6 +350,11 @@ export interface components {
             meta: components["schemas"]["FramesMeta"];
             frames: string[];
         };
+        /**
+         * @description Width and height of the images the landmarks were computed from. Only the aspect ratio is
+         *     used (for the frame-shape correction). Omit it and no correction is applied.
+         */
+        SourceResolution: number[];
         /** @description [x, y, z] */
         Point3: number[];
         /** @description [x, y, z, visibility] */
@@ -321,6 +378,7 @@ export interface components {
             fps: number;
             /** @default 3 */
             top_k: number;
+            source_resolution?: components["schemas"]["SourceResolution"];
             frames: components["schemas"]["LandmarkFrame"][];
         };
         Prediction: {
@@ -502,6 +560,126 @@ export interface components {
             model_id: string;
             timings: components["schemas"]["StageTimings"];
         };
+        StreamLandmarksChunk: {
+            seq: number;
+            client_request_id?: string;
+            fps: number;
+            source_resolution?: components["schemas"]["SourceResolution"];
+            /** @description Landmarks per frame; `t_ms` is milliseconds since the session's first frame */
+            frames: components["schemas"]["LandmarkFrame"][];
+        };
+        /** @description What the device itself recognized (full on-device inference), for comparison */
+        ClientResult: {
+            /** @enum {string} */
+            status: "recognized" | "low_confidence" | "no_hands";
+            predictions: components["schemas"]["Prediction"][];
+            model_id: string;
+            /** @description Device time to compute the landmarks of the whole window */
+            landmarks_ms?: number;
+            /** @description Device time to run the classifier */
+            inference_ms?: number;
+        };
+        DebugCompareMeta: {
+            client_request_id?: string;
+            source: components["schemas"]["FrameSource"];
+            fps: number;
+            source_resolution?: components["schemas"]["SourceResolution"];
+            /** @description The device's landmarks, one per frame in `frames`, in the same order */
+            client_landmarks: components["schemas"]["LandmarkFrame"][];
+            /**
+             * @description Name and version of the device's landmark model, for the log
+             * @example mediapipe-tasks-holistic 0.10.x
+             */
+            client_landmarker?: string;
+            client_result?: components["schemas"]["ClientResult"];
+        };
+        DebugCompareRequest: {
+            meta: components["schemas"]["DebugCompareMeta"];
+            frames: string[];
+        };
+        /**
+         * @description Mean distance between matching device and server landmarks, in normalized image units
+         *     (x and y only, before the frame-shape correction), over the frames where both detected the
+         *     part. `null` if no frame had the part in both.
+         */
+        PartDistance: {
+            pose?: number | null;
+            left_hand?: number | null;
+            right_hand?: number | null;
+        };
+        DebugCompareResult: {
+            request_id: string;
+            client_request_id?: string;
+            frames: number;
+            distance: components["schemas"]["PartDistance"];
+            /** @description Fraction of frame-hand pairs where the device and the server agree whether that hand is present */
+            hand_agreement: number;
+            hands_detected_ratio: {
+                server: number;
+                client: number;
+            };
+            /** @description Server landmarks, server classifier (the normal server path) */
+            server: components["schemas"]["RecognitionResult"];
+            /** @description Device landmarks, server classifier */
+            from_client_landmarks: components["schemas"]["RecognitionResult"];
+            /** @description Echo of the device's own result, if sent */
+            client_result?: components["schemas"]["ClientResult"];
+        };
+        /**
+         * @description Announces a chunk of frames. Exactly `count` binary messages follow, one JPEG each, in order.
+         *     Same rules as `/v1/sessions/{session_id}/frames`.
+         */
+        WsFramesHeader: {
+            /** @constant */
+            type: "frames";
+            seq: number;
+            client_request_id?: string;
+            fps: number;
+            frame_timestamps_ms: number[];
+            count: number;
+            source_resolution?: components["schemas"]["SourceResolution"];
+        };
+        /** @description A chunk of device landmarks, as for `/v1/sessions/{session_id}/landmarks` */
+        WsLandmarks: {
+            /** @constant */
+            type: "landmarks";
+        } & components["schemas"]["StreamLandmarksChunk"];
+        /**
+         * @description Window session: recognize everything sent so far (as `/v1/sessions/{session_id}/recognize`
+         *     with no frames). Stream session: stop listening (as `DELETE /v1/sessions/{session_id}`).
+         */
+        WsFinish: {
+            /** @constant */
+            type: "finish";
+            /** @description The next chunk number after the last chunk */
+            seq: number;
+            client_request_id?: string;
+        };
+        WsClientMessage: components["schemas"]["WsFramesHeader"] | components["schemas"]["WsLandmarks"] | components["schemas"]["WsFinish"];
+        WsChunkResult: {
+            /** @constant */
+            type: "chunk_result";
+        } & components["schemas"]["StreamChunkResult"];
+        /** @description Window session result. The server then closes the socket (code 1000) */
+        WsResult: {
+            /** @constant */
+            type: "result";
+        } & components["schemas"]["RecognitionResult"];
+        /** @description Stream session ended; `segments` holds a final sign, if any. The server then closes the socket (code 1000) */
+        WsEnded: {
+            /** @constant */
+            type: "ended";
+        } & components["schemas"]["StreamChunkResult"];
+        /**
+         * @description The message was rejected. The `code` values and their meaning match the HTTP errors.
+         *     After `session_not_found`, `unauthorized` or `internal` the server closes the socket (code 1008 or 1011);
+         *     after `bad_request` or `payload_too_large` the session stays open.
+         */
+        WsError: {
+            /** @constant */
+            type: "error";
+        } & components["schemas"]["Error"];
+        WsServerMessage: components["schemas"]["WsChunkResult"] | components["schemas"]["WsResult"] | components["schemas"]["WsEnded"] | components["schemas"]["WsError"];
     };
     responses: {
         /** @description Invalid input */
@@ -800,6 +978,38 @@ export interface operations {
             503: components["responses"]["ModelNotLoaded"];
         };
     };
+    postStreamLandmarks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamLandmarksChunk"];
+            };
+        };
+        responses: {
+            /** @description Chunk accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamChunkResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["SessionNotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ModelNotLoaded"];
+        };
+    };
     finishWindowSession: {
         parameters: {
             query?: never;
@@ -854,6 +1064,35 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["SessionNotFound"];
             501: components["responses"]["NotImplemented"];
+        };
+    };
+    debugCompareLandmarks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["DebugCompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Comparison */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugCompareResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            413: components["responses"]["PayloadTooLarge"];
+            501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ModelNotLoaded"];
         };
     };
 }
