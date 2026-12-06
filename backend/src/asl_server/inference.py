@@ -248,10 +248,12 @@ class RecognitionService:
         frames: list[LandmarkFrame],
         top_k: int,
         frame_size: tuple[int, int] | None = None,
-    ) -> RecognitionResult:
+    ) -> tuple[RecognitionResult, Trace]:
         """Classify client landmarks; frame_size is the size of the images they come from."""
         t0 = time.perf_counter()
-        return self.classify_window(landmarks.from_frames(frames), frame_size, top_k, t0)[0]
+        lm = landmarks.from_frames(frames)
+        result, x = self.classify_window(lm, frame_size, top_k, t0)
+        return result, Trace([], lm, x)
 
     def classify(self, lm: Landmarks, top_k: int) -> RecognitionResult:
         """Classify landmarks as given (already aspect-corrected), e.g. one stream segment."""

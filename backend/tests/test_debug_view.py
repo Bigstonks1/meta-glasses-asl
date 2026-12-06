@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 from fastapi.testclient import TestClient
-from helpers import FIXTURE_MODEL, frames_files, meta_part, stream_chunk
+from helpers import FIXTURE_MODEL, frames_files, landmarks_body, meta_part, stream_chunk
 
 from asl_server import debug_view
 from asl_server.debug_view import DebugViewer
@@ -45,6 +45,7 @@ class RecordingViewer(DebugViewer):
     def __init__(self):
         super().__init__(display=FakeDisplay())
         self.payloads = []
+        self.stream_payloads = []
 
     def start(self):
         return self
@@ -53,6 +54,9 @@ class RecordingViewer(DebugViewer):
         t = time.perf_counter()
         super().submit(payload)
         self.payloads.append((payload, (time.perf_counter() - t) * 1000))
+
+    def submit_stream(self, payload):
+        self.stream_payloads.append(payload)
 
 
 def app(tmp_path, **kw):
@@ -239,3 +243,36 @@ def test_a_push_window_reaches_the_viewer(tmp_path):
     assert p.trace.model_input is not None
     assert p.result.request_id == body["request_id"]
     assert p.source == "mock" and p.fps == 15
+
+
+def test_device_landmarks_reach_the_viewer_without_frames(tmp_path):
+    from asl_ml.view import connections
+
+    viewer = RecordingViewer()
+    c = app(tmp_path, debug_viewer=viewer)
+
+    body = c.post("/v1/recognize/landmarks", json=landmarks_body(source_resolution=[360, 640]))
+
+    ((p, _),) = viewer.payloads
+    assert p.trace.images == [] and len(p.trace.landmarks) == len(p.timestamps_ms) == 16
+    assert p.trace.model_input is not None
+    assert p.result.request_id == body.json()["request_id"]
+    img = debug_view.compose(p, 0, connections())
+    assert img.shape[0] == debug_view.PANE + debug_view.TEXT_H
+
+
+def test_a_device_landmarks_stream_draws_its_skeleton(tmp_path):
+    from asl_ml.view import connections
+
+    viewer = RecordingViewer()
+    c = app(tmp_path, debug_viewer=viewer)
+    sid = c.post("/v1/sessions", json={"source": "mock", "fps": 15}).json()["session_id"]
+    chunk = {"seq": 0, "fps": 15, "frames": landmarks_body(n=6)["frames"]}
+
+    assert c.post(f"/v1/sessions/{sid}/landmarks", json=chunk).status_code == 200
+
+    tl = debug_view.Timeline(sid)
+    tl.add(viewer.stream_payloads[-1])
+    assert tl.last is not None
+    img = debug_view.compose_stream(tl, 0, connections())
+    assert img.shape[0] > debug_view.PANE

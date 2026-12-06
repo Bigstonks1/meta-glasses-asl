@@ -68,6 +68,9 @@ class FramesMeta(BaseModel):
     store_landmarks: bool = False
 
 
+SourceResolution = Annotated[list[Annotated[int, Field(ge=1)]], Field(min_length=2, max_length=2)]
+
+
 class LandmarkFrame(BaseModel):
     t_ms: int = Field(ge=0)
     pose: Annotated[list[Point4], Field(min_length=33, max_length=33)]
@@ -82,9 +85,7 @@ class LandmarksRequest(BaseModel):
     source: FrameSource
     fps: Fps
     top_k: TopK = 3
-    source_resolution: (
-        Annotated[list[Annotated[int, Field(ge=1)]], Field(min_length=2, max_length=2)] | None
-    ) = None
+    source_resolution: SourceResolution | None = None
     # maxItems (300) is checked in the route so it can return 413 instead of 400.
     frames: list[LandmarkFrame] = Field(min_length=8)
 
@@ -165,6 +166,15 @@ class StreamChunkMeta(BaseModel):
     fps: Fps
     frame_timestamps_ms: list[Annotated[int, Field(ge=0)]]
     source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
+
+
+class StreamLandmarksChunk(BaseModel):
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+    fps: Fps
+    source_resolution: SourceResolution | None = None
+    # maxItems (max_chunk_frames) is checked in the route so it can return 413 instead of 400.
+    frames: list[LandmarkFrame] = Field(min_length=1)
 
 
 class WindowFinishMeta(BaseModel):

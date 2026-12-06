@@ -97,7 +97,7 @@ class Timeline:
         self.segments += p.segments
         self.total_segments += len(p.segments)
         self.latest = p
-        if p.images:
+        if p.images or (p.landmarks is not None and len(p.landmarks)):
             self.last = p
         if not p.ended:
             self.chunks += 1
@@ -289,7 +289,10 @@ def frames_pane(p: DebugPayload, i: int, conns) -> np.ndarray:
 
     from asl_ml.view import render
 
-    frame = _bgr(p.trace.images[i])  # native size: what the server received
+    if p.trace.images:
+        frame = _bgr(p.trace.images[i])  # native size: what the server received
+    else:  # device landmarks: no frames reached the server
+        frame = np.full((PANE, round(PANE * 9 / 16), 3), 32, np.uint8)
     h, w = frame.shape[:2]
     render(frame, p.trace.landmarks.xyz[i], conns, w, h)
     lm = p.trace.landmarks
@@ -302,7 +305,7 @@ def frames_pane(p: DebugPayload, i: int, conns) -> np.ndarray:
     _text(
         frame,
         [
-            f"frame {i + 1}/{len(lm)}   {w}x{h}",
+            f"frame {i + 1}/{len(lm)}   {f'{w}x{h}' if p.trace.images else 'device landmarks'}",
             f"t={t} ms",
             f"hands: {' + '.join(hands) if hands else 'none'}",
         ],

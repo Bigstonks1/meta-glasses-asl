@@ -5,6 +5,9 @@ Window sessions (mode=window) extract each chunk as it arrives with a Holistic t
 own, so one window sent in parts gives the same landmarks as one /v1/recognize/frames request,
 and finish() classifies the whole window.
 
+A session takes JPEG frames or landmarks computed on the device (FR13), not both. Both inputs
+go through the same de-duplication, segmentation and classification.
+
 Each session keeps, in memory only, the landmarks an open or future segment can still need
 (asl_ml.segment.Segmenter.keep_from) and nothing else; frames are decoded, run through the shared
 warm Holistic extractor, and dropped. Nothing is written to disk (ASL_LANDMARK_STORE does not
@@ -26,6 +29,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Literal
 
 import numpy as np
 from PIL import Image
@@ -85,6 +89,27 @@ def _concat(a: Landmarks, b: Landmarks) -> Landmarks:
     )
 
 
+Input = Literal["frames", "landmarks"]
+
+
+@dataclass
+class _NewFrames:
+    """The landmarks of a chunk's frames that the session has not seen yet."""
+
+    raw: Landmarks  # uncorrected
+    frame_size: tuple[int, int] | None
+    images: list[Image.Image]
+    decode_ms: float | None = None
+    landmarks_ms: float | None = None
+
+
+Reader = Callable[[list[int]], _NewFrames]  # chunk indices of the new frames -> their landmarks
+
+
+def _take(lm: Landmarks, idx: list[int]) -> Landmarks:
+    return Landmarks(xyz=lm.xyz[idx], pose_visibility=lm.pose_visibility[idx], t_ms=lm.t_ms[idx])
+
+
 @dataclass
 class StreamSession:
     session_id: str
@@ -97,6 +122,7 @@ class StreamSession:
     last_t: int = -1  # newest t_ms buffered (dedupe of overlapping chunks)
     seen_seqs: set[int] = field(default_factory=set)
     hands_in_view: bool | None = None
+    input: Input | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -113,6 +139,7 @@ class WindowSession:
     seen_seqs: set[int] = field(default_factory=set)
     hands_in_view: bool | None = None
     images: list[Image.Image] = field(default_factory=list)  # kept only for the debug viewer
+    input: Input | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -128,14 +155,22 @@ class WindowResult:
     request: StreamSessionRequest
     result: RecognitionResult
     landmarks: Landmarks
-    frame_size: tuple[int, int]
-    images: list[Image.Image]  # empty unless the debug viewer is on
+    frame_size: tuple[int, int] | None  # None for device landmarks sent without source_resolution
+    images: list[Image.Image]  # empty unless the debug viewer is on, or for device landmarks
     model_input: np.ndarray | None
+    device: bool  # the landmarks came from the device
 
 
 def _check_increasing(timestamps: list[int]) -> None:
     if any(b <= a for a, b in zip(timestamps, timestamps[1:], strict=False)):
         raise ValueError("frame_timestamps_ms must be strictly increasing")
+
+
+def _claim(s: Session, kind: Input) -> None:
+    if s.input is None:
+        s.input = kind
+    elif s.input != kind:
+        raise ValueError(f"This session takes {s.input}, not {kind}")
 
 
 def _close(sessions: list[Session]) -> None:
@@ -240,10 +275,10 @@ class SessionManager:
         return out
 
     def _extend_window(
-        self, s: WindowSession, seq: int, blobs: list[bytes], timestamps: list[int], t0: float
+        self, s: WindowSession, seq: int, timestamps: list[int], read: Reader
     ) -> tuple[float | None, float | None]:
-        """Extract this chunk's new frames into s.raw (caller holds s.lock); returns the
-        decode and landmark times, or None for each when nothing was new."""
+        """Add this chunk's new frames to s.raw (caller holds s.lock); returns the decode and
+        landmark times, or None for each when nothing was new."""
         s.last_seen = self.clock()
         if seq in s.seen_seqs:
             return None, None
@@ -251,25 +286,39 @@ class SessionManager:
         new = [i for i, t in enumerate(timestamps) if t > s.last_t]
         if not new:
             return None, None
-        images = decode_jpegs([blobs[i] for i in new])
-        decode_ms = _ms(t0)
-        t1 = time.perf_counter()
-        lm = s.tracker.extract(images, [timestamps[i] for i in new])
-        landmarks_ms = _ms(t1)
-        s.frame_size = s.frame_size or images[0].size
-        s.raw = lm if s.raw is None else _concat(s.raw, lm)
+        got = read(new)
+        s.frame_size = s.frame_size or got.frame_size
+        s.raw = got.raw if s.raw is None else _concat(s.raw, got.raw)
         if self.on_chunk is not None:
-            s.images.extend(images)
-        s.last_t = int(lm.t_ms[-1])
-        s.hands_in_view = bool(lm.hands_detected()[-1])
-        return decode_ms, landmarks_ms
+            s.images.extend(got.images)
+        s.last_t = int(got.raw.t_ms[-1])
+        s.hands_in_view = bool(got.raw.hands_detected()[-1])
+        return got.decode_ms, got.landmarks_ms
+
+    def _frames_reader(
+        self, s: Session, blobs: list[bytes], timestamps: list[int], t0: float
+    ) -> Reader:
+        def read(new: list[int]) -> _NewFrames:
+            images = decode_jpegs([blobs[i] for i in new])
+            decode_ms = _ms(t0)
+            t1 = time.perf_counter()
+            extract = (
+                s.tracker.extract
+                if isinstance(s, WindowSession)
+                else self.service.extractor.extract
+            )
+            raw = extract(images, [timestamps[i] for i in new])
+            return _NewFrames(raw, images[0].size, images, decode_ms, _ms(t1))
+
+        return read
 
     def finish(
         self, session_id: str, seq: int, blobs: list[bytes], timestamps: list[int]
     ) -> WindowResult:
         """Extract the last frames, classify the whole window, and end the session.
         Raises SessionNotFound, or ValueError for a stream session, a bad image, non-increasing
-        timestamps, or fewer than MIN_WINDOW_FRAMES frames in the window."""
+        timestamps, frames sent to a landmarks session, or fewer than MIN_WINDOW_FRAMES frames
+        in the window."""
         t0 = time.perf_counter()
         _check_increasing(timestamps)
         s = self.get(session_id)
@@ -278,14 +327,25 @@ class SessionManager:
         self._pop(session_id)
         try:
             with s.lock:
-                decode_ms, landmarks_ms = self._extend_window(s, seq, blobs, timestamps, t0)
+                if blobs:
+                    _claim(s, "frames")
+                read = self._frames_reader(s, blobs, timestamps, t0)
+                decode_ms, landmarks_ms = self._extend_window(s, seq, timestamps, read)
                 n = 0 if s.raw is None else len(s.raw)
-                if s.raw is None or s.frame_size is None or n < MIN_WINDOW_FRAMES:
+                if s.raw is None or n < MIN_WINDOW_FRAMES:
                     raise ValueError(f"Need at least {MIN_WINDOW_FRAMES} frames, got {n}")
                 result, model_input = self.service.classify_window(
                     s.raw, s.frame_size, s.request.top_k, t0, decode_ms, landmarks_ms
                 )
-                return WindowResult(s.request, result, s.raw, s.frame_size, s.images, model_input)
+                return WindowResult(
+                    s.request,
+                    result,
+                    s.raw,
+                    s.frame_size,
+                    s.images,
+                    model_input,
+                    s.input == "landmarks",
+                )
         finally:
             _close([s])
 
@@ -293,17 +353,40 @@ class SessionManager:
         self, s: Session, seq: int, blobs: list[bytes], timestamps: list[int]
     ) -> ChunkOutcome:
         """Decode, extract, de-duplicate by t_ms; for a stream session also segment and classify
-        finished segments. Raises ValueError on a bad image or non-increasing timestamps."""
+        finished segments. Raises ValueError on a bad image, non-increasing timestamps, or a
+        session that takes landmarks."""
         t0 = time.perf_counter()
         _check_increasing(timestamps)
+        read = self._frames_reader(s, blobs, timestamps, t0)
+        return self._process(s, "frames", seq, timestamps, read, t0)
+
+    def process_landmarks(
+        self, s: Session, seq: int, lm: Landmarks, frame_size: tuple[int, int] | None
+    ) -> ChunkOutcome:
+        """As process_chunk, for landmarks computed on the device from images of frame_size.
+        Raises ValueError on non-increasing t_ms or a session that takes frames."""
+        t0 = time.perf_counter()
+        timestamps = [int(t) for t in lm.t_ms]
+        _check_increasing(timestamps)
+
+        def read(new: list[int]) -> _NewFrames:
+            return _NewFrames(_take(lm, new), frame_size, [])
+
+        return self._process(s, "landmarks", seq, timestamps, read, t0)
+
+    def _process(
+        self, s: Session, kind: Input, seq: int, timestamps: list[int], read: Reader, t0: float
+    ) -> ChunkOutcome:
         if isinstance(s, WindowSession):
             with s.lock:
-                decode_ms, landmarks_ms = self._extend_window(s, seq, blobs, timestamps, t0)
+                _claim(s, kind)
+                decode_ms, landmarks_ms = self._extend_window(s, seq, timestamps, read)
                 timings = StageTimings(
                     decode_ms=decode_ms, landmarks_ms=landmarks_ms, total_server_ms=_ms(t0)
                 )
                 return ChunkOutcome([], False, s.hands_in_view, timings)
         with s.lock:
+            _claim(s, kind)
             s.last_seen = self.clock()
             if seq in s.seen_seqs:  # retry of a chunk already processed: no new segments
                 return ChunkOutcome(
@@ -314,14 +397,12 @@ class SessionManager:
             spans: list[SegmentSpan] = []
             images, raw_lm = [], None
             if new:
-                images = decode_jpegs([blobs[i] for i in new])
-                decode_ms = _ms(t0)
-                t1 = time.perf_counter()
-                lm = raw_lm = self.service.extractor.extract(images, [timestamps[i] for i in new])
-                landmarks_ms = _ms(t1)
-                if self.service.aspect_ref is not None:
-                    w, h = images[0].size
-                    lm = correct_aspect(lm, w, h, self.service.aspect_ref)
+                got = read(new)
+                images, raw_lm = got.images, got.raw
+                decode_ms, landmarks_ms = got.decode_ms, got.landmarks_ms
+                lm = got.raw
+                if self.service.aspect_ref is not None and got.frame_size is not None:
+                    lm = correct_aspect(lm, *got.frame_size, self.service.aspect_ref)
                 s.buffer = lm if s.buffer is None else _concat(s.buffer, lm)
                 s.last_t = int(lm.t_ms[-1])
                 s.hands_in_view = bool(lm.hands_detected()[-1])
