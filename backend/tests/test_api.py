@@ -5,6 +5,7 @@ import json
 from fastapi.testclient import TestClient
 from helpers import FIXTURE_MODEL, frames_files, landmarks_body, meta_part
 
+from asl_server import API_VERSION
 from asl_server.inference import FALLBACK_PHRASE
 from asl_server.main import create_app
 
@@ -19,7 +20,7 @@ def test_health_reports_model_state(client, no_model_client):
     assert client.get("/v1/health").json() == {
         "status": "ok",
         "model_loaded": True,
-        "api_version": "1.2.0",
+        "api_version": API_VERSION,
     }
     body = no_model_client.get("/v1/health").json()
     assert body["status"] == "degraded" and body["model_loaded"] is False
