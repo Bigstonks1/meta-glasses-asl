@@ -173,6 +173,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{session_id}/recognize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a window session and recognize all its frames as one sign
+         * @description Push-to-recognize with upload during capture. The app creates a session with
+         *     `mode: window` when the capture window opens, sends frames as chunks to
+         *     `/v1/sessions/{session_id}/frames` while the window is open, and sends the remaining
+         *     frames here when the window closes. The server extracts landmarks as each chunk arrives,
+         *     with one tracking state for the whole window, so the result equals one
+         *     `/v1/recognize/frames` request with the same frames. This request ends the session.
+         *     The window must hold 8 or more frames in total.
+         */
+        post: operations["finishWindowSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -385,10 +411,25 @@ export interface components {
             fps: number;
             /** @default 3 */
             top_k: number;
+            mode?: components["schemas"]["SessionMode"];
+            /**
+             * @description Window mode only. Same meaning as FramesMeta.store_landmarks.
+             * @default false
+             */
+            store_landmarks: boolean;
         };
+        /**
+         * @description `stream`: always-on listening (FR12); the server finds signs in the frames.
+         *     `window`: one push-to-recognize window; chunks return no segments, and
+         *     POST /v1/sessions/{session_id}/recognize gives the result.
+         * @default stream
+         * @enum {string}
+         */
+        SessionMode: "stream" | "window";
         StreamSession: {
             session_id: string;
             client_session_id?: string;
+            mode?: components["schemas"]["SessionMode"];
             model_id: string;
             /**
              * @description The session is dropped if no chunk arrives for this long
@@ -403,7 +444,7 @@ export interface components {
             /** @example 45 */
             max_chunk_frames: number;
             /**
-             * @description Suggested chunk duration (chunks may overlap)
+             * @description Suggested chunk duration (chunks may overlap). Shorter in window mode.
              * @example 2000
              */
             recommended_chunk_ms: number;
@@ -419,6 +460,19 @@ export interface components {
         StreamChunkRequest: {
             meta: components["schemas"]["StreamChunkMeta"];
             frames: string[];
+        };
+        WindowFinishMeta: {
+            /** @description The next chunk number after the last /frames chunk */
+            seq: number;
+            client_request_id?: string;
+            fps: number;
+            /** @description Per-frame t_ms of this request's frames (same length and order as `frames`; may be empty) */
+            frame_timestamps_ms: number[];
+            source_resolution?: number[];
+        };
+        WindowFinishRequest: {
+            meta: components["schemas"]["WindowFinishMeta"];
+            frames?: string[];
         };
         Segment: {
             segment_id: string;
@@ -743,6 +797,37 @@ export interface operations {
             404: components["responses"]["SessionNotFound"];
             413: components["responses"]["PayloadTooLarge"];
             501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ModelNotLoaded"];
+        };
+    };
+    finishWindowSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["WindowFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Recognition result, as for /v1/recognize/frames */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecognitionResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["SessionNotFound"];
+            413: components["responses"]["PayloadTooLarge"];
             503: components["responses"]["ModelNotLoaded"];
         };
     };

@@ -28,11 +28,18 @@ export async function openWith(page: Page, settings: Record<string, unknown> = {
   await expect(page.getByTestId('health-status')).toContainText('Server ready');
 }
 
-/** Taps Listen, then Finish now, and waits for the recognize response. */
+/** The request that closes a push window and returns its RecognitionResult. */
+export const isWindowFinish = (url: string) => /\/v1\/sessions\/[^/]+\/recognize$/.test(url);
+/** A chunk of frames sent while a window is open. */
+export const isChunk = (url: string) => /\/v1\/sessions\/[^/]+\/frames$/.test(url);
+
+/** Taps Listen, waits until a chunk of frames has gone out, taps Finish now, and waits for the result. */
 export async function listenOnce(page: Page, button = 'listen-button') {
-  const response = page.waitForResponse((r) => r.url().endsWith('/v1/recognize/frames'));
+  const response = page.waitForResponse((r) => isWindowFinish(r.url()));
+  const chunk = page.waitForRequest((r) => isChunk(r.url()));
   await page.getByTestId(button).click();
   await expect(page.getByTestId('recognizing')).toBeVisible();
+  await chunk;
   await page.getByTestId(button).click();
   return response;
 }

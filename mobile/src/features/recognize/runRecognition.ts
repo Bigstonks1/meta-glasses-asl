@@ -1,12 +1,19 @@
 import {
   type ApiClient,
+  createStreamSession,
+  endStreamSession,
+  finishWindowSession,
   type FramesMeta,
   type LatencyReport,
+  postStreamChunk,
   type RecognitionResult,
   recognizeFrames,
   reportLatency,
+  type StreamSession,
 } from '../../api/client';
-import type { FrameSource } from '../../sources/types';
+import type { Frame, FrameSource, StreamInfo } from '../../sources/types';
+import { TARGET_FPS } from '../../sources/types';
+import { chunkFps } from '../stream/streamController';
 
 export const MAX_WINDOW_MS = 2500; // FR2
 export const MIN_FRAMES = 8;
@@ -20,6 +27,9 @@ export const REQUEST_TIMEOUT_MS = 20000;
 
 /** How a capture window ends: the wearer finished the sign, or it was abandoned (app left the screen). */
 export type StopReason = 'finish' | 'cancel';
+
+/** Thrown when the source cannot stream frames during the window; nothing was sent. */
+class StreamUnavailableError extends Error {}
 
 /** Thrown when the window was cancelled; nothing was sent. */
 export class CancelledError extends Error {
@@ -73,13 +83,176 @@ export function capFrames<T>(frames: T[], max = MAX_FRAMES): T[] {
   return Array.from({ length: max }, (_, i) => frames[Math.floor((i * frames.length) / max)]);
 }
 
+function tooFewFrames(n: number): Error {
+  return new Error(`Only ${n} frames were captured; at least ${MIN_FRAMES} are needed. Hold the window open a little longer.`);
+}
+
 /**
  * One push-to-recognize cycle: open the window until `stopRequested` resolves
- * or MAX_WINDOW_MS passes, send the frames, speak `speak_text`, report latency.
- * If `stopRequested` resolves with 'cancel', the frames are dropped unsent and
- * this rejects with CancelledError.
+ * or MAX_WINDOW_MS passes, speak `speak_text`, report latency. Frames go to the
+ * server while the window is open (recognizeDuringCapture); a source that
+ * cannot stream sends them all once it closes (recognizeAfterCapture). If
+ * `stopRequested` resolves with 'cancel', nothing is classified and this
+ * rejects with CancelledError.
  */
 export async function runRecognition(
+  deps: RecognitionDeps,
+  stopRequested: Promise<StopReason | void>,
+): Promise<RecognitionOutcome> {
+  try {
+    return await recognizeDuringCapture(deps, stopRequested);
+  } catch (e) {
+    if (!(e instanceof StreamUnavailableError)) throw e;
+    console.warn(`Frames go to the server after the window closes: ${e.message}`);
+    return recognizeAfterCapture(deps, stopRequested);
+  }
+}
+
+/**
+ * Opens a window session (contract 1.3) and sends the frames as chunks while the
+ * window is open, so the server extracts landmarks during capture; the last
+ * frames go with the request that closes the window. Rejects with
+ * StreamUnavailableError, before the window opens, if the source cannot stream.
+ */
+export async function recognizeDuringCapture(
+  deps: RecognitionDeps,
+  stopRequested: Promise<StopReason | void>,
+): Promise<RecognitionOutcome> {
+  const now = deps.now ?? Date.now;
+  const newId = deps.newId ?? (() => Math.random().toString(36).slice(2));
+  const clientRequestId = newId();
+  const timeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const { client, source } = deps;
+
+  const captureStart = now();
+  const sessionRequest = createStreamSession(
+    client,
+    {
+      client_session_id: deps.sessionId,
+      source: source.kind,
+      fps: TARGET_FPS,
+      top_k: TOP_K,
+      mode: 'window',
+      store_landmarks: deps.storeLandmarks ?? false,
+    },
+    timeoutMs,
+  );
+  sessionRequest.catch(() => {}); // awaited below
+  const dropSession = (s: StreamSession) => void endStreamSession(client, s.session_id).catch(() => {});
+
+  const frames: Frame[] = []; // every frame handed out; released at the end
+  let pending: Frame[] = [];
+  let streamError: Error | undefined;
+  let streamFailed: () => void = () => {};
+  const failure = new Promise<StopReason>((resolve) => (streamFailed = () => resolve('finish')));
+  let info: StreamInfo;
+  try {
+    info = await source.startStream(
+      (frame) => {
+        frames.push(frame);
+        pending.push(frame);
+      },
+      (e) => {
+        streamError ??= e;
+        streamFailed();
+      },
+    );
+  } catch (e) {
+    void sessionRequest.then(dropSession, () => {});
+    throw new StreamUnavailableError(e instanceof Error ? e.message : String(e));
+  }
+
+  let session: StreamSession;
+  try {
+    session = await sessionRequest;
+  } catch (e) {
+    await source.stopStream();
+    source.releaseFrames(frames);
+    throw e;
+  }
+  deps.onWindowOpen?.();
+
+  let seq = 0;
+  let payloadBytes: number | undefined = 0;
+  const post = async (batch: Frame[]) => {
+    const meta = { seq: seq++, fps: info.fps, frame_timestamps_ms: batch.map((f) => f.t_ms) };
+    const sent = await postStreamChunk(client, session.session_id, meta, batch, timeoutMs);
+    payloadBytes = sent.payloadBytes === undefined || payloadBytes === undefined ? undefined : payloadBytes + sent.payloadBytes;
+  };
+  let inFlight: Promise<void> | null = null;
+  let chunkError: unknown;
+  const sendPending = () => {
+    if (inFlight || chunkError !== undefined || pending.length === 0) return;
+    inFlight = post(pending.splice(0, session.max_chunk_frames))
+      .catch((e: unknown) => {
+        chunkError = e;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+  };
+  const timer = setInterval(sendPending, session.recommended_chunk_ms);
+
+  const reason = await waitForStop(Promise.race([stopRequested, failure]), deps.maxWindowMs ?? MAX_WINDOW_MS);
+  const captureEnd = now();
+  clearInterval(timer);
+  await source.stopStream();
+
+  try {
+    if (reason === 'cancel') {
+      dropSession(session);
+      throw new CancelledError();
+    }
+    if (streamError) {
+      dropSession(session);
+      throw streamError;
+    }
+    deps.onSending?.();
+    await inFlight;
+    if (chunkError !== undefined) {
+      dropSession(session);
+      throw chunkError instanceof Error ? chunkError : new Error(String(chunkError));
+    }
+    if (frames.length < MIN_FRAMES) {
+      dropSession(session);
+      throw tooFewFrames(frames.length);
+    }
+    while (pending.length > session.max_chunk_frames) await post(pending.splice(0, session.max_chunk_frames));
+    const last = pending.splice(0);
+
+    const requestSent = now();
+    const finished = await finishWindowSession(
+      client,
+      session.session_id,
+      {
+        seq,
+        client_request_id: clientRequestId,
+        fps: chunkFps(frames, info.fps),
+        frame_timestamps_ms: last.map((f) => f.t_ms),
+        ...(info.sourceResolution ? { source_resolution: info.sourceResolution } : {}),
+      },
+      last,
+      timeoutMs,
+    );
+    const bytes = finished.payloadBytes === undefined || payloadBytes === undefined ? undefined : payloadBytes + finished.payloadBytes;
+    return await speakAndReport(deps, {
+      result: finished.result,
+      clientRequestId,
+      captureStart,
+      captureEnd,
+      requestSent,
+      responseReceived: now(),
+      frameCount: frames.length,
+      payloadBytes: bytes,
+      fps: chunkFps(frames, info.fps),
+    });
+  } finally {
+    source.releaseFrames(frames);
+  }
+}
+
+/** Captures the whole window, then sends every frame in one /v1/recognize/frames request. */
+export async function recognizeAfterCapture(
   deps: RecognitionDeps,
   stopRequested: Promise<StopReason | void>,
 ): Promise<RecognitionOutcome> {
@@ -98,9 +271,7 @@ export async function runRecognition(
     if (reason === 'cancel') throw new CancelledError();
     deps.onSending?.();
     const frames = capFrames(capture.frames);
-    if (frames.length < MIN_FRAMES) {
-      throw new Error(`Only ${frames.length} frames were captured; at least ${MIN_FRAMES} are needed. Hold the window open a little longer.`);
-    }
+    if (frames.length < MIN_FRAMES) throw tooFewFrames(frames.length);
 
     const meta: FramesMeta = {
       session_id: deps.sessionId,
@@ -120,33 +291,55 @@ export async function runRecognition(
       frames,
       deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
     );
-    const responseReceived = now();
-    deps.onResult?.(result);
-
-    const ttsStart = await deps.speak(result.speak_text);
-
-    const latency: LatencyReport = {
-      request_id: result.request_id,
-      client_request_id: clientRequestId,
-      session_id: deps.sessionId,
-      source: deps.source.kind,
-      mode: 'push',
-      capture_start_ms_epoch: captureStart,
-      capture_end_ms_epoch: captureEnd,
-      request_sent_ms_epoch: requestSent,
-      response_received_ms_epoch: responseReceived,
-      frame_count: frames.length,
-      ...(ttsStart !== undefined ? { tts_start_ms_epoch: ttsStart } : {}),
-      ...(payloadBytes !== undefined ? { payload_bytes: payloadBytes } : {}),
-      ...(deps.network ? { network: deps.network } : {}),
-    };
-
-    const telemetry = reportLatency(deps.client, latency).catch((e: unknown) => {
-      console.warn('Latency telemetry failed:', e);
+    return await speakAndReport(deps, {
+      result,
+      clientRequestId,
+      captureStart,
+      captureEnd,
+      requestSent,
+      responseReceived: now(),
+      frameCount: frames.length,
+      payloadBytes,
+      fps: capture.fps,
     });
-
-    return { result, latency, fps: capture.fps, telemetry };
   } finally {
     await capture.cleanup?.();
   }
+}
+
+type Answered = {
+  result: RecognitionResult;
+  clientRequestId: string;
+  captureStart: number;
+  captureEnd: number;
+  requestSent: number;
+  responseReceived: number;
+  frameCount: number;
+  payloadBytes?: number;
+  fps: number;
+};
+
+/** Shows the answer, speaks exactly speak_text, and posts push-mode latency telemetry. */
+async function speakAndReport(deps: RecognitionDeps, a: Answered): Promise<RecognitionOutcome> {
+  deps.onResult?.(a.result);
+  const ttsStart = await deps.speak(a.result.speak_text);
+  const latency: LatencyReport = {
+    request_id: a.result.request_id,
+    client_request_id: a.clientRequestId,
+    session_id: deps.sessionId,
+    source: deps.source.kind,
+    mode: 'push',
+    capture_start_ms_epoch: a.captureStart,
+    capture_end_ms_epoch: a.captureEnd,
+    request_sent_ms_epoch: a.requestSent,
+    response_received_ms_epoch: a.responseReceived,
+    frame_count: a.frameCount,
+    ...(ttsStart !== undefined ? { tts_start_ms_epoch: ttsStart } : {}),
+    ...(a.payloadBytes !== undefined ? { payload_bytes: a.payloadBytes } : {}),
+    ...(deps.network ? { network: deps.network } : {}),
+  };
+  const telemetry = reportLatency(deps.client, latency).catch((e: unknown) => {
+    console.warn('Latency telemetry failed:', e);
+  });
+  return { result: a.result, latency, fps: a.fps, telemetry };
 }

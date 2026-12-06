@@ -89,7 +89,7 @@ describe('api client', () => {
     const server = fakeServer();
     const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: server.fetch });
 
-    const session = await createStreamSession(client, { source: 'mock', fps: 15, top_k: 3 });
+    const session = await createStreamSession(client, { source: 'mock', fps: 15, top_k: 3, store_landmarks: false });
     expect(session.session_id).toBe('sess-1');
     expect(server.calls[0]).toMatchObject({ method: 'POST', path: '/v1/sessions', body: { source: 'mock', fps: 15, top_k: 3 } });
 
