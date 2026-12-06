@@ -27,6 +27,7 @@ SESSION = {"source": "mock", "fps": 15}
 WINDOW = {**SESSION, "mode": "window"}
 SID_FRAMES = "/v1/sessions/{session_id}/frames"
 SID_RECOGNIZE = "/v1/sessions/{session_id}/recognize"
+SID_LANDMARKS = "/v1/sessions/{session_id}/landmarks"
 
 # (client fixture, method, path, request kwargs, expected status). A {session_id} path gets a
 # fresh session (kwargs["_session"] is its request body), or kwargs["_sid"], e.g. an unknown one.
@@ -82,6 +83,25 @@ CASES = [
     ("client", "post", "/v1/telemetry/latency", {"json": LATENCY}, 204),
     ("client", "post", "/v1/telemetry/latency", {"json": {"request_id": "x"}}, 400),
     ("client", "post", "/v1/sentence", {"json": {"glosses": ["ME", "WANT", "COFFEE"]}}, 501),
+    (
+        "client",
+        "post",
+        SID_LANDMARKS,
+        {"_sid": "s-1", "json": {"seq": 0, "fps": 15, "frames": landmarks_body(n=2)["frames"]}},
+        501,
+    ),
+    (
+        "client",
+        "post",
+        "/v1/debug/compare",
+        {
+            "files": [
+                *meta_part(client_landmarks=landmarks_body(n=8)["frames"]).items(),
+                *frames_files(8),
+            ]
+        },
+        501,
+    ),
     ("client", "post", "/v1/sessions", {"json": SESSION}, 201),
     ("client", "post", "/v1/sessions", {"json": {"fps": 15}}, 400),
     ("locked_client", "post", "/v1/sessions", {"json": SESSION}, 401),

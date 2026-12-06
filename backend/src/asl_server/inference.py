@@ -243,9 +243,15 @@ class RecognitionService:
             lm = correct_aspect(lm, *frame_size, self.aspect_ref)
         return self._classify(lm, top_k, t0, decode_ms, landmarks_ms)
 
-    def recognize_landmarks(self, frames: list[LandmarkFrame], top_k: int) -> RecognitionResult:
+    def recognize_landmarks(
+        self,
+        frames: list[LandmarkFrame],
+        top_k: int,
+        frame_size: tuple[int, int] | None = None,
+    ) -> RecognitionResult:
+        """Classify client landmarks; frame_size is the size of the images they come from."""
         t0 = time.perf_counter()
-        return self._classify(landmarks.from_frames(frames), top_k, t0)[0]
+        return self.classify_window(landmarks.from_frames(frames), frame_size, top_k, t0)[0]
 
     def classify(self, lm: Landmarks, top_k: int) -> RecognitionResult:
         """Classify landmarks as given (already aspect-corrected), e.g. one stream segment."""
