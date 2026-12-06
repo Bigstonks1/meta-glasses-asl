@@ -1,0 +1,38 @@
+diff --git a/node_modules/react-native/scripts/cocoapods/spm.rb b/node_modules/react-native/scripts/cocoapods/spm.rb
+index f492302..5e7f1be 100644
+--- a/node_modules/react-native/scripts/cocoapods/spm.rb
++++ b/node_modules/react-native/scripts/cocoapods/spm.rb
+@@ -95,6 +95,33 @@ class SPMManager
+         config_file.save_as(aggregate_target.xcconfig_path(config_name))
+       end
+     end
++
++    # GlassSign: pods that depend on a flattened pod reference the same old path.
++    installer.pod_targets.each do |pod_target|
++      pod_target.build_settings.each_key do |config_name|
++        xcconfig_path = pod_target.xcconfig_path(config_name)
++        next unless File.exist?(xcconfig_path)
++
++        xcconfig = Xcodeproj::Config.new(xcconfig_path)
++        changed = false
++        %w[OTHER_CFLAGS OTHER_SWIFT_FLAGS].each do |key|
++          value = xcconfig.attributes[key]
++          next unless value
++
++          updated_value = pod_names.reduce(value) do |acc, pod_name|
++            acc.gsub(
++              "${PODS_CONFIGURATION_BUILD_DIR}/#{pod_name}/#{pod_name}.modulemap",
++              "${PODS_CONFIGURATION_BUILD_DIR}/#{pod_name}.modulemap"
++            )
++          end
++          next if updated_value == value
++
++          xcconfig.attributes[key] = updated_value
++          changed = true
++        end
++        xcconfig.save_as(xcconfig_path) if changed
++      end
++    end
+   end
+ 
+   # Creates a new object in the project with a UUID guaranteed not to collide
