@@ -1,7 +1,8 @@
-import type { LandmarkFrame, LatencyReport, Segment, StreamChunkResult, StreamSession } from '../../api/client';
+import type { LandmarkFrame, Segment, StreamChunkResult, StreamSession } from '../../api/client';
 import type { SessionChannel } from '../../api/sessionChannel';
 import type { StreamApi } from '../../features/stream/streamController';
 import { landmarkUploader } from '../../features/recognize/uploader';
+import { type LatencyLog, saveOnPhone } from '../../features/telemetry/latencyLog';
 import type { LandmarkedFrame } from '../landmarkingSource';
 import { decide, handsRatio, MIN_HANDS_RATIO } from './decide';
 import type { PhoneClassifier } from './phoneClassifier';
@@ -112,11 +113,11 @@ export function phoneStreamChannel(classifier: PhoneClassifier, session: StreamS
 
 /**
  * Always listening with the phone as the recognizer: the session, segmentation and
- * classification run on the phone. Only latency telemetry leaves it, through `reportLatency`.
+ * classification run on the phone, and latency telemetry is saved in `log`. Nothing reaches the laptop.
  */
 export function phoneStreamApi(
   classifier: PhoneClassifier,
-  reportLatency: (report: LatencyReport) => Promise<void>,
+  log: LatencyLog,
   opts: Options = {},
 ): StreamApi<LandmarkedFrame> {
   const newId = opts.newId ?? (() => Math.random().toString(36).slice(2, 14));
@@ -140,6 +141,6 @@ export function phoneStreamApi(
       return landmarkUploader.chunk(channel, meta, frames);
     },
     endSession: () => (channel ? channel.end() : Promise.reject(new Error('No session open'))),
-    reportLatency,
+    reportLatency: saveOnPhone(log, classifier.spec.modelId),
   };
 }

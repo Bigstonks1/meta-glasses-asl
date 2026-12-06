@@ -1,10 +1,6 @@
 import { DEFAULT_SETTINGS } from '../settings';
 import { initialSettingsState, type SettingsEffect, type SettingsEvent, settingsReducer, type SettingsState } from '../settingsReducer';
 
-jest.mock('@react-native-async-storage/async-storage', () =>
-  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
-);
-
 function play(events: SettingsEvent[], state = initialSettingsState(DEFAULT_SETTINGS, ['mock', 'phone_camera'])) {
   const effects: SettingsEffect[] = [];
   for (const event of events) {
@@ -61,5 +57,56 @@ describe('settings screen', () => {
     const state = initialSettingsState({ ...DEFAULT_SETTINGS, source: 'glasses' }, ['phone_camera', 'mock']);
 
     expect(state.draft.source).toBe('phone_camera');
+  });
+
+  it('counts saved telemetry when opened, and exports it once even if Export is pressed twice', () => {
+    const { state, effects } = play([
+      { type: 'screen-opened' },
+      { type: 'telemetry-counted', count: 12 },
+      { type: 'export-telemetry-pressed' },
+      { type: 'export-telemetry-pressed' },
+      { type: 'telemetry-exported' },
+    ]);
+
+    expect(effects).toEqual([{ type: 'count-telemetry' }, { type: 'export-telemetry' }]);
+    expect(state.telemetry).toEqual({ status: 'ready', count: 12 });
+  });
+
+  it('clears saved telemetry only after a confirm', () => {
+    const { state, effects } = play([
+      { type: 'screen-opened' },
+      { type: 'telemetry-counted', count: 3 },
+      { type: 'clear-telemetry-pressed' },
+      { type: 'clear-telemetry-cancelled' },
+      { type: 'clear-telemetry-pressed' },
+      { type: 'clear-telemetry-confirmed' },
+      { type: 'telemetry-cleared' },
+    ]);
+
+    expect(effects).toEqual([{ type: 'count-telemetry' }, { type: 'clear-telemetry' }]);
+    expect(state.telemetry).toEqual({ status: 'ready', count: 0, note: 'Saved telemetry cleared.' });
+  });
+
+  it('with nothing saved, Export and Clear do nothing', () => {
+    const { state, effects } = play([
+      { type: 'screen-opened' },
+      { type: 'telemetry-counted', count: 0 },
+      { type: 'export-telemetry-pressed' },
+      { type: 'clear-telemetry-pressed' },
+    ]);
+
+    expect(effects).toEqual([{ type: 'count-telemetry' }]);
+    expect(state.telemetry).toEqual({ status: 'ready', count: 0 });
+  });
+
+  it('a failed export keeps the records and says why', () => {
+    const { state } = play([
+      { type: 'screen-opened' },
+      { type: 'telemetry-counted', count: 5 },
+      { type: 'export-telemetry-pressed' },
+      { type: 'telemetry-failed', message: 'Could not export the telemetry.' },
+    ]);
+
+    expect(state.telemetry).toEqual({ status: 'ready', count: 5, note: 'Could not export the telemetry.' });
   });
 });

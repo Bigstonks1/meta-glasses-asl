@@ -1,4 +1,6 @@
 import type { LandmarkFrame } from '../../../api/client';
+import { latencyLog } from '../../../features/telemetry/latencyLog';
+import { memoryStorage } from '../../../test/memoryStorage';
 import { SEGMENT_CASES } from '../../../test/segmentFixture';
 import type { LandmarkedFrame } from '../../landmarkingSource';
 import { FALLBACK_PHRASE } from '../decide';
@@ -32,8 +34,8 @@ const landmarked = (frames: LandmarkFrame[], size: [number, number]): Landmarked
   frames.map((landmarks) => ({ uri: `f${landmarks.t_ms}.jpg`, t_ms: landmarks.t_ms, landmarks, size }));
 
 async function listen(classifier: PhoneClassifier, frames: LandmarkedFrame[], chunk = 7) {
-  const reportLatency = jest.fn(async () => {});
-  const api = phoneStreamApi(classifier, reportLatency);
+  const log = latencyLog(memoryStorage());
+  const api = phoneStreamApi(classifier, log);
   const session = await api.createSession({ source: 'glasses', fps: 15, top_k: 3, store_landmarks: false });
   const results = [];
   for (let seq = 0; seq * chunk < frames.length; seq++) {
@@ -43,7 +45,7 @@ async function listen(classifier: PhoneClassifier, frames: LandmarkedFrame[], ch
     if (result) results.push(result);
   }
   const final = await api.endSession(session.session_id);
-  return { session, results, final, reportLatency };
+  return { session, results, final, api, log };
 }
 
 it('finds the same signs as the server segmenter and recognizes each on the phone', async () => {
@@ -84,7 +86,7 @@ it('says the fallback phrase for an unsure sign, as the server does', async () =
 it('frames without a body are not sent, and a repeated chunk adds nothing', async () => {
   const { frames, size } = byName('portrait');
   const classifier = fakeClassifier();
-  const api = phoneStreamApi(classifier, async () => {});
+  const api = phoneStreamApi(classifier, latencyLog(memoryStorage()));
   const session = await api.createSession({ source: 'glasses', fps: 15, top_k: 3, store_landmarks: false });
   const all = landmarked(frames, size ?? [360, 640]);
   const noBody: LandmarkedFrame = { uri: 'x.jpg', t_ms: 1, landmarks: null, size: [360, 640] };
@@ -99,4 +101,14 @@ it('frames without a body are not sent, and a repeated chunk adds nothing', asyn
 
   expect(empty.result).toBeNull();
   expect(classifier.logits).toHaveBeenCalledTimes(2);
+});
+
+it('telemetry from listening on the phone is saved there, labelled with the model', async () => {
+  const { frames, size } = byName('portrait');
+  const { api, log } = await listen(fakeClassifier(), landmarked(frames, size ?? [360, 640]));
+  const report = { request_id: 'r', source: 'glasses', mode: 'stream', segment_id: 'seg_1', capture_start_ms_epoch: 1, capture_end_ms_epoch: 2, request_sent_ms_epoch: 3, response_received_ms_epoch: 4 } as const;
+
+  await api.reportLatency(report);
+
+  expect(await log.list()).toEqual([{ model_id: 'phone-test', report }]);
 });

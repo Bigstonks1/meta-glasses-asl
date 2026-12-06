@@ -69,6 +69,8 @@ export type RecognitionDeps<F extends Frame = Frame> = {
   channel?: OpenChannel;
   /** Where window sessions live. Default: the server. */
   sessions?: Sessions;
+  /** Where latency telemetry goes. Default: POST to the server. */
+  reportLatency?: (report: LatencyReport) => Promise<void>;
   /** Called once the source is capturing (after camera start-up), when the window's clock starts. */
   onWindowOpen?: () => void;
   /** Called once the window is closed and frames are being sent. */
@@ -93,7 +95,7 @@ export type RecognitionOutcome = {
   latency: LatencyReport;
   /** Capture rate sent in the meta (measured for phone_camera). */
   fps: number;
-  /** Resolves when telemetry has been posted (or failed; failures are logged, not thrown). */
+  /** Resolves when telemetry has been reported (or failed; failures are logged, not thrown). */
   telemetry: Promise<void>;
 };
 
@@ -372,7 +374,7 @@ type Answered = {
   fps: number;
 };
 
-/** Shows the answer, speaks exactly speak_text, and posts push-mode latency telemetry. */
+/** Shows the answer, speaks exactly speak_text, and reports push-mode latency telemetry. */
 async function speakAndReport<F extends Frame>(deps: RecognitionDeps<F>, a: Answered): Promise<RecognitionOutcome> {
   deps.onResult?.(a.result);
   const ttsStart = await deps.speak(a.result.speak_text);
@@ -391,7 +393,8 @@ async function speakAndReport<F extends Frame>(deps: RecognitionDeps<F>, a: Answ
     ...(a.payloadBytes !== undefined ? { payload_bytes: a.payloadBytes } : {}),
     ...(deps.network ? { network: deps.network } : {}),
   };
-  const telemetry = reportLatency(deps.client, latency).catch((e: unknown) => {
+  const send = deps.reportLatency ?? ((report: LatencyReport) => reportLatency(deps.client, report));
+  const telemetry = send(latency).catch((e: unknown) => {
     console.warn('Latency telemetry failed:', e);
   });
   return { result: a.result, latency, fps: a.fps, telemetry };

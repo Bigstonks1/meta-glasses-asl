@@ -16,6 +16,7 @@ import type { LandmarkedFrame } from '../../ondevice/landmarkingSource';
 import type { Frame, FrameSource } from '../../sources/types';
 import { jpegUploader, landmarkUploader, type Uploader } from '../recognize/uploader';
 import type { Inference } from '../settings/settings';
+import { phoneLatencyLog } from '../telemetry/latencyLog';
 import { createSpeechQueue } from '../tts/speak';
 import {
   type StreamApi,
@@ -62,7 +63,7 @@ export function useAlwaysListening(
   network?: LatencyReport['network'],
   inference: Inference = 'server',
   channel?: OpenChannel,
-  /** Recognize on the phone with this model (stage 2): no server session; only telemetry reaches the laptop. */
+  /** Recognize on the phone with this model (stage 2): nothing reaches the laptop; telemetry is saved on the phone. */
   phoneModel: ClassifierVariant | null = null,
 ) {
   const [state, setState] = useState<StreamState>({ phase: 'off', signing: false, transcript: [] });
@@ -80,7 +81,7 @@ export function useAlwaysListening(
     const start = async (): Promise<StreamHandle> => {
       if (inference === 'server') return startStreamSession({ ...common, api: apiFor(jpegUploader), source: getSource() });
       const api = phoneModel
-        ? phoneStreamApi(await loadPhoneClassifier(phoneModel), (report) => reportLatency(client, report))
+        ? phoneStreamApi(await loadPhoneClassifier(phoneModel), phoneLatencyLog)
         : apiFor(landmarkUploader);
       const deps: StreamDeps<LandmarkedFrame> = { ...common, api, source: await deviceSource(getSource()) };
       return startStreamSession(deps);

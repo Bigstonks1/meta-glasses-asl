@@ -22,7 +22,20 @@ export type Draft = Pick<
 
 export type CheckState = { status: 'idle' } | { status: 'checking'; id: number } | { status: 'done'; result: ConnectionCheck };
 
-export type SettingsState = { draft: Draft; urlError: string | null; check: CheckState; nextCheckId: number };
+/** Latency telemetry saved on the phone: how many reports, and whether an export or clear is running. */
+export type SavedTelemetry =
+  | { status: 'counting' }
+  | { status: 'ready'; count: number; note?: string }
+  | { status: 'confirm-clear'; count: number }
+  | { status: 'working'; count: number };
+
+export type SettingsState = {
+  draft: Draft;
+  urlError: string | null;
+  check: CheckState;
+  nextCheckId: number;
+  telemetry: SavedTelemetry;
+};
 
 export type SettingsEvent =
   | { type: 'server-url-edited'; value: string }
@@ -39,11 +52,23 @@ export type SettingsEvent =
   | { type: 'classifier-picked'; value: Classifier }
   | { type: 'save-pressed' }
   | { type: 'check-pressed' }
-  | { type: 'check-finished'; id: number; result: ConnectionCheck };
+  | { type: 'check-finished'; id: number; result: ConnectionCheck }
+  | { type: 'screen-opened' }
+  | { type: 'telemetry-counted'; count: number }
+  | { type: 'export-telemetry-pressed' }
+  | { type: 'telemetry-exported' }
+  | { type: 'clear-telemetry-pressed' }
+  | { type: 'clear-telemetry-cancelled' }
+  | { type: 'clear-telemetry-confirmed' }
+  | { type: 'telemetry-cleared' }
+  | { type: 'telemetry-failed'; message: string };
 
 export type SettingsEffect =
   | { type: 'save-settings'; draft: Draft }
-  | { type: 'test-connection'; id: number; serverUrl: string; apiKey: string };
+  | { type: 'test-connection'; id: number; serverUrl: string; apiKey: string }
+  | { type: 'count-telemetry' }
+  | { type: 'export-telemetry' }
+  | { type: 'clear-telemetry' };
 
 export function initialSettingsState(initial: Settings, available: readonly FrameSourceKind[]): SettingsState {
   const { serverUrl, apiKey, mockSet, glassesResolution, windowMs, storeLandmarks } = initial;
@@ -67,8 +92,11 @@ export function initialSettingsState(initial: Settings, available: readonly Fram
     urlError: null,
     check: { status: 'idle' },
     nextCheckId: 1,
+    telemetry: { status: 'counting' },
   };
 }
+
+const countOf = (t: SavedTelemetry): number => (t.status === 'counting' ? 0 : t.count);
 
 const edit = (s: SettingsState, patch: Partial<Draft>): [SettingsState, SettingsEffect[]] => [
   { ...s, draft: { ...s.draft, ...patch } },
@@ -120,6 +148,28 @@ export function settingsReducer(s: SettingsState, event: SettingsEvent): [Settin
     case 'check-finished':
       if (s.check.status !== 'checking' || s.check.id !== event.id) return [s, []];
       return [{ ...s, check: { status: 'done', result: event.result } }, []];
+    case 'screen-opened':
+      return [{ ...s, telemetry: { status: 'counting' } }, [{ type: 'count-telemetry' }]];
+    case 'telemetry-counted':
+      return [{ ...s, telemetry: { status: 'ready', count: event.count } }, []];
+    case 'export-telemetry-pressed':
+      if (s.telemetry.status !== 'ready' || s.telemetry.count === 0) return [s, []];
+      return [{ ...s, telemetry: { status: 'working', count: s.telemetry.count } }, [{ type: 'export-telemetry' }]];
+    case 'telemetry-exported':
+      return [{ ...s, telemetry: { status: 'ready', count: countOf(s.telemetry) } }, []];
+    case 'clear-telemetry-pressed':
+      if (s.telemetry.status !== 'ready' || s.telemetry.count === 0) return [s, []];
+      return [{ ...s, telemetry: { status: 'confirm-clear', count: s.telemetry.count } }, []];
+    case 'clear-telemetry-cancelled':
+      if (s.telemetry.status !== 'confirm-clear') return [s, []];
+      return [{ ...s, telemetry: { status: 'ready', count: s.telemetry.count } }, []];
+    case 'clear-telemetry-confirmed':
+      if (s.telemetry.status !== 'confirm-clear') return [s, []];
+      return [{ ...s, telemetry: { status: 'working', count: s.telemetry.count } }, [{ type: 'clear-telemetry' }]];
+    case 'telemetry-cleared':
+      return [{ ...s, telemetry: { status: 'ready', count: 0, note: 'Saved telemetry cleared.' } }, []];
+    case 'telemetry-failed':
+      return [{ ...s, telemetry: { status: 'ready', count: countOf(s.telemetry), note: event.message } }, []];
     default: {
       const unhandled: never = event;
       return [s, unhandled];
