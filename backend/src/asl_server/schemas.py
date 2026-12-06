@@ -133,16 +133,22 @@ class SentenceRequest(BaseModel):
     glosses: list[str] = Field(min_length=1, max_length=20)
 
 
+SessionMode = Literal["stream", "window"]
+
+
 class StreamSessionRequest(BaseModel):
     client_session_id: str | None = None
     source: FrameSource
     fps: Fps
     top_k: TopK = 3
+    mode: SessionMode = "stream"
+    store_landmarks: bool = False
 
 
 class StreamSession(BaseModel):
     session_id: str
     client_session_id: str | None = None
+    mode: SessionMode | None = None
     model_id: str
     idle_timeout_s: int = Field(ge=1)
     max_session_s: int = Field(ge=1)
@@ -151,6 +157,14 @@ class StreamSession(BaseModel):
 
 
 class StreamChunkMeta(BaseModel):
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+    fps: Fps
+    frame_timestamps_ms: list[Annotated[int, Field(ge=0)]]
+    source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
+
+
+class WindowFinishMeta(BaseModel):
     seq: int = Field(ge=0)
     client_request_id: str | None = None
     fps: Fps

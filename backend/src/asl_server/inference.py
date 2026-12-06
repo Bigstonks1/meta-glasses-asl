@@ -29,8 +29,18 @@ FALLBACK_PHRASE = "Sorry, I didn't catch that."
 MIN_HANDS_RATIO = 0.2
 
 
+class LandmarkTracker(Protocol):
+    """Extracts one clip sent in parts: tracking state carries over between extract() calls."""
+
+    def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks: ...
+
+    def close(self) -> None: ...
+
+
 class LandmarkExtractor(Protocol):
     def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks: ...
+
+    def tracker(self) -> LandmarkTracker: ...
 
 
 class Classifier(Protocol):
@@ -59,9 +69,26 @@ class HolisticLandmarkExtractor:
         self.holistic = holistic.WarmHolistic()
 
     def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks:
-        return self.holistic.extract(
-            (np.asarray(img.convert("RGB")) for img in images), timestamps_ms
-        )
+        return self.holistic.extract(_rgb(images), timestamps_ms)
+
+    def tracker(self) -> LandmarkTracker:
+        """A new graph (~0.2 s to build) for one window session."""
+        return _HolisticTracker()
+
+
+def _rgb(images: list[Image.Image]):
+    return (np.asarray(img.convert("RGB")) for img in images)
+
+
+class _HolisticTracker:
+    def __init__(self):
+        self.holistic = holistic.HolisticTracker()
+
+    def extract(self, images: list[Image.Image], timestamps_ms: list[int]) -> Landmarks:
+        return self.holistic.extract(_rgb(images), timestamps_ms)
+
+    def close(self) -> None:
+        self.holistic.close()
 
 
 class StubLandmarkExtractor:
@@ -81,6 +108,12 @@ class StubLandmarkExtractor:
             if lum >= 16 / 255:
                 lm.xyz[i, part_slice("right_hand")] = [lum, 0.5, 0.0]
         return lm
+
+    def tracker(self) -> LandmarkTracker:
+        return self  # stateless: parts give the same landmarks as the whole clip
+
+    def close(self) -> None:
+        pass
 
 
 EXTRACTORS = {"holistic": HolisticLandmarkExtractor, "stub": StubLandmarkExtractor}
@@ -191,14 +224,24 @@ class RecognitionService:
         t1 = time.perf_counter()
         lm = self.extractor.extract(images, timestamps_ms)
         landmarks_ms = _ms(t1)
-        model_lm = lm
-        if self.aspect_ref is not None and images:
-            w, h = images[0].size  # the app sends one size per window
-            model_lm = correct_aspect(lm, w, h, self.aspect_ref)
-        # The trace keeps the uncorrected landmarks (they overlay the frames) and the
-        # corrected model input.
-        result, x = self._classify(model_lm, top_k, t0, decode_ms, landmarks_ms)
+        frame_size = images[0].size if images else None  # the app sends one size per window
+        result, x = self.classify_window(lm, frame_size, top_k, t0, decode_ms, landmarks_ms)
+        # The trace keeps the uncorrected landmarks (they overlay the frames).
         return result, Trace(images, lm, x)
+
+    def classify_window(
+        self,
+        lm: Landmarks,
+        frame_size: tuple[int, int] | None,
+        top_k: int,
+        t0: float,
+        decode_ms: float | None = None,
+        landmarks_ms: float | None = None,
+    ) -> tuple[RecognitionResult, np.ndarray | None]:
+        """Classify one push window's uncorrected landmarks; returns the result and model input."""
+        if self.aspect_ref is not None and frame_size is not None:
+            lm = correct_aspect(lm, *frame_size, self.aspect_ref)
+        return self._classify(lm, top_k, t0, decode_ms, landmarks_ms)
 
     def recognize_landmarks(self, frames: list[LandmarkFrame], top_k: int) -> RecognitionResult:
         t0 = time.perf_counter()

@@ -37,7 +37,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -62,6 +62,7 @@ from asl_server.schemas import (
     StreamSession,
     StreamSessionRequest,
     Vocabulary,
+    WindowFinishMeta,
 )
 from asl_server.stream import SessionManager, SessionNotFound, StreamSettings
 
@@ -103,6 +104,38 @@ def _validation_message(errors) -> str:
         "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in errors)
         or "invalid request"
     )
+
+
+async def _read_frames_form[M: BaseModel](
+    request: Request, meta_model: type[M], min_frames: int, max_frames: int
+) -> tuple[M, list[bytes]]:
+    """Parse a multipart frames body: the JSON `meta` part and the JPEG `frames` parts."""
+    try:
+        form = await request.form(max_files=max_frames + 1, max_part_size=MAX_BODY_BYTES)
+    except StarletteHTTPException as e:
+        if "files" in str(e.detail).lower():
+            raise APIError(413, "payload_too_large", f"At most {max_frames} frames") from e
+        raise APIError(400, "bad_request", f"Invalid multipart body: {e.detail}") from e
+    raw_meta = form.get("meta")
+    if raw_meta is None:
+        raise APIError(400, "bad_request", "Missing 'meta' part")
+    if isinstance(raw_meta, UploadFile):
+        raw_meta = (await raw_meta.read()).decode("utf-8", errors="replace")
+    try:
+        meta = meta_model.model_validate(json.loads(raw_meta))
+    except json.JSONDecodeError as e:
+        raise APIError(400, "bad_request", f"meta is not valid JSON: {e}") from e
+    except ValidationError as e:
+        raise APIError(400, "bad_request", "meta." + _validation_message(e.errors())) from e
+    parts = form.getlist("frames")
+    if len(parts) > max_frames:
+        raise APIError(413, "payload_too_large", f"At most {max_frames} frames")
+    if len(parts) < min_frames:
+        unit = "frame" if min_frames == 1 else "frames"
+        raise APIError(400, "bad_request", f"Need at least {min_frames} {unit}")
+    if not all(isinstance(p, UploadFile) for p in parts):
+        raise APIError(400, "bad_request", "Each 'frames' part must be a JPEG file")
+    return meta, [await p.read() for p in parts]
 
 
 def create_app(
@@ -245,34 +278,7 @@ def create_app(
     @app.post("/v1/recognize/frames", response_model=RecognitionResult)
     async def recognize_frames(request: Request):
         svc = require_model()
-        try:
-            form = await request.form(max_files=MAX_FRAMES + 1, max_part_size=MAX_BODY_BYTES)
-        except StarletteHTTPException as e:
-            if "files" in str(e.detail).lower():
-                raise APIError(413, "payload_too_large", f"At most {MAX_FRAMES} frames") from e
-            raise APIError(400, "bad_request", f"Invalid multipart body: {e.detail}") from e
-
-        raw_meta = form.get("meta")
-        if raw_meta is None:
-            raise APIError(400, "bad_request", "Missing 'meta' part")
-        if isinstance(raw_meta, UploadFile):
-            raw_meta = (await raw_meta.read()).decode("utf-8", errors="replace")
-        try:
-            meta = FramesMeta.model_validate(json.loads(raw_meta))
-        except json.JSONDecodeError as e:
-            raise APIError(400, "bad_request", f"meta is not valid JSON: {e}") from e
-        except ValidationError as e:
-            raise APIError(400, "bad_request", "meta." + _validation_message(e.errors())) from e
-
-        parts = form.getlist("frames")
-        if len(parts) > MAX_FRAMES:
-            raise APIError(413, "payload_too_large", f"At most {MAX_FRAMES} frames")
-        if len(parts) < MIN_FRAMES:
-            raise APIError(400, "bad_request", f"Need at least {MIN_FRAMES} frames")
-        if not all(isinstance(p, UploadFile) for p in parts):
-            raise APIError(400, "bad_request", "Each 'frames' part must be a JPEG file")
-        blobs = [await p.read() for p in parts]
-
+        meta, blobs = await _read_frames_form(request, FramesMeta, MIN_FRAMES, MAX_FRAMES)
         timestamps = meta.frame_timestamps_ms
         if timestamps is None:
             timestamps = [round(i * 1000 / meta.fps) for i in range(len(blobs))]
@@ -371,16 +377,17 @@ def create_app(
         mgr = require_sessions()
         s = mgr.create(body)
         cfg = mgr.settings
-        log.info("stream session %s started (source=%s)", s.session_id, body.source)
+        log.info("%s session %s started (source=%s)", body.mode, s.session_id, body.source)
         return _json(
             StreamSession(
                 session_id=s.session_id,
                 client_session_id=body.client_session_id,
+                mode=body.mode,
                 model_id=service.artifact.info.model_id,
                 idle_timeout_s=cfg.idle_timeout_s,
                 max_session_s=cfg.max_session_s,
                 max_chunk_frames=cfg.max_chunk_frames,
-                recommended_chunk_ms=cfg.recommended_chunk_ms,
+                recommended_chunk_ms=mgr.chunk_ms(s),
             ),
             status_code=201,
         )
@@ -392,34 +399,11 @@ def create_app(
             session = mgr.get(session_id)
         except SessionNotFound as e:
             raise session_not_found(e) from e
-        max_frames = mgr.settings.max_chunk_frames
-        try:
-            form = await request.form(max_files=max_frames + 1, max_part_size=MAX_BODY_BYTES)
-        except StarletteHTTPException as e:
-            if "files" in str(e.detail).lower():
-                raise APIError(413, "payload_too_large", f"At most {max_frames} frames") from e
-            raise APIError(400, "bad_request", f"Invalid multipart body: {e.detail}") from e
-        raw_meta = form.get("meta")
-        if raw_meta is None:
-            raise APIError(400, "bad_request", "Missing 'meta' part")
-        if isinstance(raw_meta, UploadFile):
-            raw_meta = (await raw_meta.read()).decode("utf-8", errors="replace")
-        try:
-            meta = StreamChunkMeta.model_validate(json.loads(raw_meta))
-        except json.JSONDecodeError as e:
-            raise APIError(400, "bad_request", f"meta is not valid JSON: {e}") from e
-        except ValidationError as e:
-            raise APIError(400, "bad_request", "meta." + _validation_message(e.errors())) from e
-        parts = form.getlist("frames")
-        if len(parts) > max_frames:
-            raise APIError(413, "payload_too_large", f"At most {max_frames} frames")
-        if not parts:
-            raise APIError(400, "bad_request", "Need at least 1 frame")
-        if not all(isinstance(p, UploadFile) for p in parts):
-            raise APIError(400, "bad_request", "Each 'frames' part must be a JPEG file")
-        if len(meta.frame_timestamps_ms) != len(parts):
+        meta, blobs = await _read_frames_form(
+            request, StreamChunkMeta, 1, mgr.settings.max_chunk_frames
+        )
+        if len(meta.frame_timestamps_ms) != len(blobs):
             raise APIError(400, "bad_request", "frame_timestamps_ms length != number of frames")
-        blobs = [await p.read() for p in parts]
         try:
             outcome = await run_in_threadpool(
                 mgr.process_chunk, session, meta.seq, blobs, meta.frame_timestamps_ms
@@ -427,6 +411,40 @@ def create_app(
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
         return _chunk_result(request, session_id, outcome, meta.seq, meta.client_request_id)
+
+    @app.post("/v1/sessions/{session_id}/recognize", response_model=RecognitionResult)
+    async def finish_window_session(request: Request, session_id: str):
+        mgr = require_sessions()
+        meta, blobs = await _read_frames_form(
+            request, WindowFinishMeta, 0, mgr.settings.max_chunk_frames
+        )
+        if len(meta.frame_timestamps_ms) != len(blobs):
+            raise APIError(400, "bad_request", "frame_timestamps_ms length != number of frames")
+        try:
+            out = await run_in_threadpool(
+                mgr.finish, session_id, meta.seq, blobs, meta.frame_timestamps_ms
+            )
+        except SessionNotFound as e:
+            raise session_not_found(e) from e
+        except ValueError as e:
+            raise APIError(400, "bad_request", str(e)) from e
+        response = _finish(request, out.result, meta.client_request_id)
+        if out.request.store_landmarks:
+            if store is None:
+                log.warning("store_landmarks requested but ASL_LANDMARK_STORE is unset: not stored")
+            else:
+                await run_in_threadpool(
+                    store.save,
+                    request_id=request.state.request_id,
+                    lm=out.landmarks,
+                    fps=meta.fps,
+                    frame_size=out.frame_size,
+                    source=out.request.source,
+                    session_id=out.request.client_session_id,
+                    client_request_id=meta.client_request_id,
+                    hands_detected_ratio=out.result.hands_detected_ratio,
+                )
+        return response
 
     @app.delete("/v1/sessions/{session_id}", response_model=StreamChunkResult)
     def end_stream_session(request: Request, session_id: str):
