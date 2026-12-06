@@ -16,7 +16,8 @@ asl_ml.preprocess.correct_aspect with that reference shape (what ASL_ASPECT_REF 
 its clips must record frame_size (the server's landmark store does). --select-threshold P picks tau
 on the VAL split (clean landmarks, asl_citizen/splits/val.csv) as the lowest score threshold whose
 accepted predictions reach precision P, and reports its coverage there and on every condition. Each
-condition also gets its change vs the reference condition (default "clean"), in percentage points,
+condition also reports the share of its frames with at least one hand detected (Hands), and gets
+its change vs the reference condition (default "clean"), in percentage points,
 computed on the clips both conditions have, with a 95% paired bootstrap CI. Writes
 <artifacts>/eval/<model_id>/results.{md,csv} (+ threshold.json).
 It evaluates the exported TorchScript model with the same preprocessing the server uses.
@@ -25,6 +26,7 @@ It evaluates the exported TorchScript model with the same preprocessing the serv
 import argparse
 import csv
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +43,7 @@ from asl_ml.data import (
 )
 from asl_ml.landmarks import Landmarks, load_frame_size, load_npz
 from asl_ml.preprocess import CONFIGS_DIR, correct_aspect, model_input, parse_aspect
+from asl_ml.selective import Scored, choose_tau, softmax
 from asl_ml.train import pick_device
 
 N_BOOT = 1000
@@ -57,7 +60,25 @@ def load_clip(path: Path, aspect_ref: float | None = None) -> Landmarks:
     return correct_aspect(lm, *size, aspect_ref)
 
 
-def predict_probs(
+@dataclass(frozen=True)
+class Condition:
+    name: str
+    landmarks_dir: Path
+    split_csv: Path
+    aspect: float | None
+
+
+def parse_condition(spec: str, root: Path, default_csv: str = "asl_citizen/splits/test.csv"):
+    """NAME=LANDMARKS_DIR[,SPLIT_CSV][,aspect=W:H] -> Condition, relative paths under root."""
+    name, _, rest = spec.partition("=")
+    fields = rest.split(",")
+    opts = [f for f in fields[1:] if f.startswith("aspect=")]
+    split_csv = next((f for f in fields[1:] if f not in opts), "") or default_csv
+    aspect = parse_aspect(opts[0].removeprefix("aspect=")) if opts else None
+    return Condition(name, resolve(fields[0], root), resolve(split_csv, root), aspect)
+
+
+def predict_logits(
     model, cfg: dict, paths: list[Path], device, batch_size: int = 64, aspect_ref=None
 ) -> np.ndarray:
     if cfg.get("num_frames") is None:  # variable-length input: one clip at a time, unpadded
@@ -67,9 +88,19 @@ def predict_probs(
         batch = paths[i : i + batch_size]
         x = np.stack([model_input(load_clip(p, aspect_ref), cfg) for p in batch])
         with torch.no_grad():
-            logits = model(torch.from_numpy(x).to(device))
-        out.append(torch.softmax(logits.float(), 1).cpu().numpy())
+            out.append(model(torch.from_numpy(x).to(device)).float().cpu().numpy())
     return np.concatenate(out) if out else np.zeros((0, 0))
+
+
+def predict_probs(model, cfg: dict, paths: list[Path], device, **kw) -> np.ndarray:
+    logits = predict_logits(model, cfg, paths, device, **kw)
+    return softmax(logits) if len(logits) else logits
+
+
+def hands_ratio(paths: list[Path]) -> float:
+    """Share of all frames, over the clips, with at least one hand detected."""
+    frames = [load_npz(p)[0].hands_detected() for p in paths]
+    return float(np.concatenate(frames).mean()) if frames else float("nan")
 
 
 def topk_correct(probs: np.ndarray, labels: np.ndarray, k: int) -> np.ndarray:
@@ -100,15 +131,9 @@ def paired_delta(a: dict[str, bool], b: dict[str, bool], seed: int = 0):
 def select_threshold(top1: np.ndarray, correct: np.ndarray, target_precision: float):
     """Lowest tau (among observed top-1 scores) whose accepted set has precision >= target.
     Returns (tau, precision, coverage); tau = 1.0 with coverage 0 if no threshold reaches it."""
-    order = np.argsort(-top1)
-    s, c = top1[order], correct[order].astype(float)
-    precision = np.cumsum(c) / np.arange(1, len(c) + 1)
-    ok = np.nonzero(precision >= target_precision)[0]
-    if len(ok) == 0:
+    tau = choose_tau([Scored(top1, correct.astype(bool), np.zeros(len(top1)))], target_precision)
+    if tau is None:
         return 1.0, float("nan"), 0.0
-    # Accepting the top-(i+1) scores; ties at s[i] are all accepted by `score >= tau`.
-    i = ok[-1]
-    tau = float(s[i])
     acc = top1 >= tau
     return tau, float(correct[acc].mean()), float(acc.mean())
 
@@ -173,15 +198,16 @@ def main(argv=None) -> None:
 
     def run(lm_dir: Path, split_csv: Path, aspect_ref: float | None = None):
         items, missing = build_items(read_split(split_csv), lm_dir, g2l)
-        probs = predict_probs(model, cfg, [it.path for it in items], device, aspect_ref=aspect_ref)
+        paths = [it.path for it in items]
+        probs = predict_probs(model, cfg, paths, device, aspect_ref=aspect_ref)
         y = np.array([it.label for it in items], np.int64)
-        return probs, y, missing, [it.path.stem for it in items]
+        return probs, y, missing, [it.path.stem for it in items], paths
 
     tau = cfg["confidence_threshold"]
     tau_note = f"tau = {tau:.4f} from config.json"
     thr = None
     if a.select_threshold is not None:
-        probs, y, _, _ = run(resolve(a.val_landmarks, root), resolve(a.val_csv, root))
+        probs, y, *_ = run(resolve(a.val_landmarks, root), resolve(a.val_csv, root))
         t, prec, cov = select_threshold(probs.max(1), topk_correct(probs, y, 1), a.select_threshold)
         thr = {
             "target_precision": a.select_threshold,
@@ -204,16 +230,9 @@ def main(argv=None) -> None:
 
     rows = []
     for spec in a.condition:
-        name, _, rest = spec.partition("=")
-        fields = rest.split(",")
-        opts = [f for f in fields[1:] if f.startswith("aspect=")]
-        lm_dir, split_csv = fields[0], next((f for f in fields[1:] if f not in opts), "")
-        aspect = parse_aspect(opts[0].removeprefix("aspect=")) if opts else None
-        probs, y, missing, stems = run(
-            resolve(lm_dir, root),
-            resolve(split_csv or "asl_citizen/splits/test.csv", root),
-            aspect,
-        )
+        c = parse_condition(spec, root)
+        name = c.name
+        probs, y, missing, stems, paths = run(c.landmarks_dir, c.split_csv, c.aspect)
         c1, c5 = topk_correct(probs, y, 1), topk_correct(probs, y, 5)
         accepted = probs.max(1) >= tau if len(y) else np.zeros(0, bool)
         rows.append(
@@ -221,6 +240,7 @@ def main(argv=None) -> None:
                 "condition": name,
                 "n": len(y),
                 "missing": missing,
+                "hands": hands_ratio(paths),
                 "top1": c1.mean() if len(y) else float("nan"),
                 "top1_ci": bootstrap_ci(c1),
                 "top5": c5.mean() if len(y) else float("nan"),
@@ -263,6 +283,7 @@ def write_tables(
                 "condition",
                 "n",
                 "missing",
+                "hands",
                 "top1",
                 "top1_lo",
                 "top1_hi",
@@ -285,6 +306,7 @@ def write_tables(
                     r["condition"],
                     r["n"],
                     r["missing"],
+                    r.get("hands", float("nan")),
                     r["top1"],
                     *r["top1_ci"],
                     r["top5"],
@@ -302,13 +324,14 @@ def write_tables(
         "",
         f"Delta: percentage points vs `{reference}` on the clips both have (95% paired bootstrap).",
         "",
-        "| Condition | n | Top-1 | 95% CI | Top-5 | 95% CI | Coverage @tau | Acc. @tau "
+        "| Condition | n | Hands | Top-1 | 95% CI | Top-5 | 95% CI | Coverage @tau | Acc. @tau "
         "| Delta top-1 | Delta top-5 |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in rows:
         lines.append(
-            f"| {r['condition']} | {r['n']} | {pct(r['top1'])} | {pct(r['top1_ci'][0])}-"
+            f"| {r['condition']} | {r['n']} | {pct(r.get('hands', float('nan')))} | "
+            f"{pct(r['top1'])} | {pct(r['top1_ci'][0])}-"
             f"{pct(r['top1_ci'][1])} | {pct(r['top5'])} | {pct(r['top5_ci'][0])}-"
             f"{pct(r['top5_ci'][1])} | {pct(r['coverage'])} | {pct(r['selective_acc'])} | "
             f"{delta(r['d_top1'])} | {delta(r['d_top5'])} |"
