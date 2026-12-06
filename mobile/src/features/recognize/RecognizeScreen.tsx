@@ -44,7 +44,7 @@ const HEALTH_DOT: Record<HealthState, string> = {
 export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, onOpenTrials }: Props) {
   const phoneModel = phoneModelOf(settings);
   const health = useHealth(client, phoneModel === null);
-  const headerText = phoneModel ? `Recognizing on the phone (${phoneModel})` : HEALTH_TEXT[health.state];
+  const headerText = phoneModel ? `On phone (${phoneModel})` : HEALTH_TEXT[health.state];
   const cameraRef = useRef<CameraView>(null);
   const getSource = useCallback(
     () => createSource(settings.source, () => cameraRef.current, settings.mockSet, settings.glassesResolution),
@@ -103,12 +103,14 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
           <Pressable
             testID="health-status"
             accessibilityRole="button"
-            accessibilityLabel={`${headerText}. Tap to check again.`}
+            accessibilityLabel={phoneModel ? `Recognizing on the phone, ${phoneModel} model.` : `${headerText}. Tap to check again.`}
             onPress={health.refresh}
             style={styles.headerButton}
           >
             <View style={[styles.dot, { backgroundColor: phoneModel ? color.ok : HEALTH_DOT[health.state] }]} />
-            <Text style={[styles.headerText, live && styles.onLive]}>{headerText}</Text>
+            <Text style={[styles.headerText, styles.statusText, live && styles.onLive]} numberOfLines={1}>
+              {headerText}
+            </Text>
           </Pressable>
           <View style={styles.headerLinks}>
             <Pressable
@@ -448,7 +450,7 @@ const styles = StyleSheet.create({
     color: color.ink,
     paddingVertical: space.s,
   },
-  headerRight: { alignItems: 'flex-end' },
+  headerRight: { alignItems: 'flex-end', flexShrink: 1, marginLeft: space.m },
   headerLinks: { flexDirection: 'row', gap: space.l },
   headerButton: {
     minHeight: touch.min,
@@ -458,6 +460,7 @@ const styles = StyleSheet.create({
   },
   headerText: { fontFamily: font.text, fontSize: size.small, color: color.ink },
   link: { textDecorationLine: 'underline' },
+  statusText: { flexShrink: 1 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: space.l, paddingVertical: space.xl, gap: space.xl },
   heroBlock: { gap: space.m, maxWidth: 560, width: '100%', alignSelf: 'center' },
