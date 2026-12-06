@@ -4,10 +4,11 @@ import { AccessibilityInfo, AppState } from 'react-native';
 import type { ApiClient, LatencyReport } from '../../api/client';
 import type { OpenChannel } from '../../api/sessionChannel';
 import { type ClassifierVariant, loadPhoneClassifier } from '../../ondevice/classifier/phoneClassifier';
-import { phoneChannel, phoneSessions, phoneUploader } from '../../ondevice/classifier/phoneSession';
+import { onPhone } from '../../ondevice/classifier/phoneSession';
 import { compareWithServer, deviceSource } from '../../ondevice/deviceRecognition';
 import type { FrameSource } from '../../sources/types';
 import type { Inference } from '../settings/settings';
+import { phoneLatencyLog } from '../telemetry/latencyLog';
 import { speak } from '../tts/speak';
 import { type RecognizeState, type Settled, createRecognizer } from './recognizer';
 import type { LandmarkedFrame } from '../../ondevice/landmarkingSource';
@@ -51,13 +52,8 @@ async function recognize(
 ) {
   if (inference === 'server') return runRecognition(deps, stop);
   const source = await deviceSource(deps.source);
-  const device: UploadDeps<LandmarkedFrame> = { ...deps, source, uploader: landmarkUploader };
-  if (phoneModel) {
-    const classifier = await loadPhoneClassifier(phoneModel);
-    device.uploader = phoneUploader(classifier, TOP_K);
-    device.channel = phoneChannel(classifier, TOP_K);
-    device.sessions = phoneSessions(classifier);
-  }
+  const phone = phoneModel ? onPhone(await loadPhoneClassifier(phoneModel), TOP_K, phoneLatencyLog) : {};
+  const device: UploadDeps<LandmarkedFrame> = { ...deps, source, uploader: landmarkUploader, ...phone };
   if (compare) device.afterAnswer = (frames) => compareWithServer(deps.client, frames, source.kind);
   return runRecognitionWith(device, stop);
 }

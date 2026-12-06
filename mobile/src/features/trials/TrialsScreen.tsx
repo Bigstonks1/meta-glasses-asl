@@ -12,7 +12,7 @@ import { GlassesPreview } from '../recognize/GlassesPreview';
 import { Capturing, RecordingBanner } from '../recognize/RecognizeScreen';
 import { STATUS_LABEL } from '../recognize/describeResult';
 import { useRecognize } from '../recognize/useRecognize';
-import type { Settings } from '../settings/settings';
+import { phoneModel as phoneModelOf, type Settings } from '../settings/settings';
 import { uuidv4 } from '../telemetry/uuid';
 import {
   type Network,
@@ -58,10 +58,13 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
     () => createSource(settings.source, () => cameraRef.current, settings.mockSet, settings.glassesResolution),
     [settings.source, settings.mockSet, settings.glassesResolution],
   );
+  const phoneModel = phoneModelOf(settings);
   const { state, toggle } = useRecognize(client, getSource, batch.id, {
     network: settings.network,
     maxWindowMs: settings.windowMs,
     storeLandmarks: settings.storeLandmarks,
+    inference: settings.inference,
+    phoneModel,
     onSettled: (settled) =>
       setBatch((b) => {
         const n = b.trials.length + 1;
@@ -122,7 +125,8 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
               </Text>
               <Text style={styles.text}>
                 One tap per trial; the window closes on its own after 2.5 s. Each trial times sign end to
-                speech and logs it on the server. Input: {SOURCE_LABELS[settings.source]} (change it in Settings).
+                speech and logs it {phoneModel ? 'on the phone' : 'on the server'}. Input: {SOURCE_LABELS[settings.source]}.
+                Recognized {phoneModel ? `on the phone (${phoneModel})` : 'on the laptop'}. Change both in Settings.
                 The study needs at least 50 valid trials.
               </Text>
             </View>
@@ -145,7 +149,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
                 </Text>
               ) : null}
               <Text testID="stage-medians" style={styles.text}>
-                Median server {millis(summary.stages.server)} (decode {millis(summary.stages.decode)}, landmarks{' '}
+                Median {phoneModel ? 'phone' : 'server'} {millis(summary.stages.server)} (decode {millis(summary.stages.decode)}, landmarks{' '}
                 {millis(summary.stages.landmarks)}, model {millis(summary.stages.inference)}), network{' '}
                 {millis(summary.stages.network)}
               </Text>

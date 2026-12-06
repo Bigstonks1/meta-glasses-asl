@@ -1,6 +1,7 @@
 import type { LandmarkFrame, RecognitionResult, StreamSession } from '../../api/client';
 import type { OpenChannel, SessionChannel } from '../../api/sessionChannel';
-import type { Sessions } from '../../features/recognize/runRecognition';
+import type { Sessions, UploadDeps } from '../../features/recognize/runRecognition';
+import { type LatencyLog, saveOnPhone } from '../../features/telemetry/latencyLog';
 import { landmarkUploader, type Uploader } from '../../features/recognize/uploader';
 import type { LandmarkedFrame } from '../landmarkingSource';
 import { decide, handsRatio, MIN_HANDS_RATIO, NO_HANDS } from './decide';
@@ -105,5 +106,19 @@ export function phoneUploader(classifier: PhoneClassifier, topK: number): Upload
       const { client_request_id, fps } = meta;
       return landmarkUploader.finish(channel, { seq: 0, fps, frame_timestamps_ms: frames.map((f) => f.t_ms), ...(client_request_id ? { client_request_id } : {}) }, frames);
     },
+  };
+}
+
+/** A push window recognized on the phone: its session, chunks and answer stay there, and its telemetry is saved in `log`. */
+export function onPhone(
+  classifier: PhoneClassifier,
+  topK: number,
+  log: LatencyLog,
+): Pick<UploadDeps<LandmarkedFrame>, 'uploader' | 'channel' | 'sessions' | 'reportLatency'> {
+  return {
+    uploader: phoneUploader(classifier, topK),
+    channel: phoneChannel(classifier, topK),
+    sessions: phoneSessions(classifier),
+    reportLatency: saveOnPhone(log, classifier.spec.modelId),
   };
 }

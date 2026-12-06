@@ -4,10 +4,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEFAULT_SETTINGS, loadSettings, normalizeServerUrl, phoneModel, saveSettings, validateServerUrl } from '../settings';
 import { testConnection } from '../testConnection';
 
-jest.mock('@react-native-async-storage/async-storage', () =>
-  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
-);
-
 describe('server address', () => {
   it('accepts a bare LAN address and adds http://', () => {
     expect(normalizeServerUrl(' 192.168.1.20:8001/ ')).toBe('http://192.168.1.20:8001');

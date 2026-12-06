@@ -5,7 +5,9 @@ import { fakeServer } from '../../../test/fakeServer';
 import type { LandmarkedFrame } from '../../landmarkingSource';
 import { FALLBACK_PHRASE } from '../decide';
 import type { PhoneClassifier } from '../phoneClassifier';
-import { phoneChannel, phoneSessions, phoneUploader, phoneWindowSession } from '../phoneSession';
+import { latencyLog } from '../../../features/telemetry/latencyLog';
+import { memoryStorage } from '../../../test/memoryStorage';
+import { onPhone, phoneChannel, phoneWindowSession } from '../phoneSession';
 
 const POSE = Array.from({ length: 33 }, (_, i) => [0.4 + i / 100, 0.5, 0, 1]);
 const HAND = Array.from({ length: 21 }, () => [0.5, 0.6, 0]);
@@ -60,22 +62,21 @@ function phoneDeps(classifier: PhoneClassifier, src: FrameSource<LandmarkedFrame
   const server = fakeServer();
   const client = createApiClient({ baseUrl: 'http://localhost:4010', fetch: server.fetch });
   const speak = jest.fn(async () => 1);
+  const log = latencyLog(memoryStorage());
   const deps = {
     client,
     source: src,
     sessionId: 'session',
     speak,
-    uploader: phoneUploader(classifier, 3),
-    channel: phoneChannel(classifier, 3),
-    sessions: phoneSessions(classifier),
+    ...onPhone(classifier, 3, log),
   };
-  return { server, speak, deps };
+  return { server, speak, deps, log };
 }
 
-it('a streamed window is recognized on the phone: only latency telemetry reaches the laptop', async () => {
+it('a streamed window is recognized on the phone: nothing reaches the laptop, and its latency is saved on the phone', async () => {
   const classifier = fakeClassifier();
   const src = source({ canStream: true, hands: true });
-  const { server, speak, deps } = phoneDeps(classifier, src);
+  const { server, speak, deps, log } = phoneDeps(classifier, src);
   let stop: (r: 'finish') => void = () => {};
   const stopped = new Promise<'finish'>((r) => (stop = r));
 
@@ -90,7 +91,8 @@ it('a streamed window is recognized on the phone: only latency telemetry reaches
   expect(outcome.result).toMatchObject({ status: 'recognized', model_id: 'phone-test', hands_detected_ratio: 1 });
   expect(classifier.logits).toHaveBeenCalledTimes(1);
   expect(classifier.logits.mock.calls[0][0]).toHaveLength(4 * 3 * 2);
-  expect(server.calls.map((c) => c.path)).toEqual(['/v1/telemetry/latency']);
+  expect(server.calls).toEqual([]);
+  expect(await log.list()).toEqual([{ model_id: 'phone-test', report: outcome.latency }]);
 });
 
 it('a source that cannot stream is recognized on the phone after the window', async () => {
@@ -101,7 +103,7 @@ it('a source that cannot stream is recognized on the phone after the window', as
   await outcome.telemetry;
 
   expect(speak).toHaveBeenCalledWith('thank you');
-  expect(server.calls.map((c) => c.path)).toEqual(['/v1/telemetry/latency']);
+  expect(server.calls).toEqual([]);
 });
 
 it('without hands the model is not run and the fallback phrase is spoken', async () => {

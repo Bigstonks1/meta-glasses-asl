@@ -1,13 +1,21 @@
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect } from 'react';
+import { Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AVAILABLE_SOURCES } from '../../sources';
 import type { MockSet } from '../../sources/mock';
 import { type FrameSourceKind, GLASSES_RESOLUTIONS, type GlassesResolution, SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { useEffectReducer } from '../../ui/useEffectReducer';
+import { latencyCsv, phoneLatencyLog } from '../telemetry/latencyLog';
 import { GlassesConnect } from './GlassesConnect';
 import { type Classifier, type Inference, type Settings, type Transport, WINDOW_CHOICES_MS } from './settings';
-import { initialSettingsState, type SettingsEffect, type SettingsEvent, settingsReducer } from './settingsReducer';
+import {
+  initialSettingsState,
+  type SavedTelemetry,
+  type SettingsEffect,
+  type SettingsEvent,
+  settingsReducer,
+} from './settingsReducer';
 import { testConnection } from './testConnection';
 
 const SOURCE_HINT: Record<FrameSourceKind, string> = {
@@ -50,6 +58,27 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           dispatch({ type: 'check-finished', id: effect.id, result }),
         );
         return;
+      case 'count-telemetry':
+        void phoneLatencyLog.list().then(
+          (records) => dispatch({ type: 'telemetry-counted', count: records.length }),
+          () => dispatch({ type: 'telemetry-failed', message: 'Could not read the saved telemetry.' }),
+        );
+        return;
+      case 'export-telemetry':
+        void phoneLatencyLog
+          .list()
+          .then((records) => Share.share({ title: 'GlassSign latency telemetry', message: latencyCsv(records) }))
+          .then(
+            () => dispatch({ type: 'telemetry-exported' }),
+            () => dispatch({ type: 'telemetry-failed', message: 'Could not export the telemetry. Sharing may not be available here.' }),
+          );
+        return;
+      case 'clear-telemetry':
+        void phoneLatencyLog.clear().then(
+          () => dispatch({ type: 'telemetry-cleared' }),
+          () => dispatch({ type: 'telemetry-failed', message: 'Could not clear the saved telemetry.' }),
+        );
+        return;
       default: {
         const unhandled: never = effect;
         return unhandled;
@@ -63,6 +92,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   const check = state.check;
   const save = () => dispatch({ type: 'save-pressed' });
   const runCheck = () => dispatch({ type: 'check-pressed' });
+  useEffect(() => dispatch({ type: 'screen-opened' }), [dispatch]);
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -268,8 +298,8 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
             />
             <Text style={styles.hint}>
               Phone: the phone also recognizes the sign, so Listen works without the laptop. fp32 gives the same
-              answers as the laptop; int8 is smaller and has its own threshold. Always listening and test-set
-              recording still use the laptop.
+              answers as the laptop; int8 is smaller and has its own threshold. Push and Always listening both work
+              this way, and latency telemetry is saved on the phone. Test-set recording still uses the laptop.
             </Text>
           </View>
 
@@ -326,6 +356,8 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
         </Text>
       </View>
 
+      <TelemetryField telemetry={state.telemetry} dispatch={dispatch} />
+
       <View style={styles.actions}>
         <Pressable testID="save-settings" accessibilityRole="button" onPress={save} style={styles.primary}>
           <Text style={styles.primaryText}>Save</Text>
@@ -364,6 +396,91 @@ function PillRow<T extends string | boolean>(props: {
   );
 }
 
+function telemetryText(t: SavedTelemetry): string {
+  switch (t.status) {
+    case 'counting':
+      return 'Counting the saved reports.';
+    case 'ready':
+    case 'working':
+      return `${t.count} ${t.count === 1 ? 'report' : 'reports'} saved on this phone.`;
+    case 'confirm-clear':
+      return `Delete ${t.count} ${t.count === 1 ? 'report' : 'reports'}? This cannot be undone.`;
+    default: {
+      const unhandled: never = t;
+      return unhandled;
+    }
+  }
+}
+
+function TelemetryField({ telemetry: t, dispatch }: { telemetry: SavedTelemetry; dispatch: (event: SettingsEvent) => void }) {
+  const confirming = t.status === 'confirm-clear';
+  const enabled = t.status === 'ready' && t.count > 0;
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label} nativeID="telemetry-label">
+        Saved telemetry
+      </Text>
+      <Text testID="telemetry-count" style={styles.hint}>
+        {telemetryText(t)}
+      </Text>
+      <View style={styles.pillRow}>
+        {confirming ? (
+          <>
+            <Pressable
+              testID="telemetry-clear-confirm"
+              accessibilityRole="button"
+              onPress={() => dispatch({ type: 'clear-telemetry-confirmed' })}
+              style={({ pressed }) => [styles.check, styles.danger, pressed && styles.pressed]}
+            >
+              <Text style={[styles.secondaryText, styles.dangerText]}>Delete</Text>
+            </Pressable>
+            <Pressable
+              testID="telemetry-clear-cancel"
+              accessibilityRole="button"
+              onPress={() => dispatch({ type: 'clear-telemetry-cancelled' })}
+              style={({ pressed }) => [styles.check, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>Keep</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <Pressable
+              testID="telemetry-export"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !enabled }}
+              disabled={!enabled}
+              onPress={() => dispatch({ type: 'export-telemetry-pressed' })}
+              style={({ pressed }) => [styles.check, !enabled && styles.disabled, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>{t.status === 'working' ? 'Working' : 'Export CSV'}</Text>
+            </Pressable>
+            <Pressable
+              testID="telemetry-clear"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !enabled }}
+              disabled={!enabled}
+              onPress={() => dispatch({ type: 'clear-telemetry-pressed' })}
+              style={({ pressed }) => [styles.check, !enabled && styles.disabled, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>Clear</Text>
+            </Pressable>
+          </>
+        )}
+      </View>
+      {t.status === 'ready' && t.note ? (
+        <Text testID="telemetry-note" accessibilityLiveRegion="polite" style={styles.hint}>
+          {t.note}
+        </Text>
+      ) : null}
+      <Text style={styles.hint}>
+        With Phone recognition, latency reports stay on this phone instead of going to the laptop. Export shares
+        them as a CSV for the latency study. With Laptop recognition, the laptop logs them.
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.paper },
   content: { padding: space.l, paddingTop: space.xl, gap: space.xl, maxWidth: 560, width: '100%', alignSelf: 'center' },
@@ -391,6 +508,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
+  disabled: { opacity: 0.4 },
+  danger: { borderColor: color.danger },
+  dangerText: { color: color.danger },
   ok: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.ok },
   hint: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.muted },
   error: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.danger },

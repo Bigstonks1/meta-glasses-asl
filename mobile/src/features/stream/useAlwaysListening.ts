@@ -9,11 +9,14 @@ import {
   reportLatency,
 } from '../../api/client';
 import { httpChannel, type OpenChannel, type SessionChannel } from '../../api/sessionChannel';
+import { type ClassifierVariant, loadPhoneClassifier } from '../../ondevice/classifier/phoneClassifier';
+import { phoneStreamApi } from '../../ondevice/classifier/phoneStream';
 import { deviceSource } from '../../ondevice/deviceRecognition';
 import type { LandmarkedFrame } from '../../ondevice/landmarkingSource';
 import type { Frame, FrameSource } from '../../sources/types';
 import { jpegUploader, landmarkUploader, type Uploader } from '../recognize/uploader';
 import type { Inference } from '../settings/settings';
+import { phoneLatencyLog } from '../telemetry/latencyLog';
 import { createSpeechQueue } from '../tts/speak';
 import {
   type StreamApi,
@@ -60,6 +63,8 @@ export function useAlwaysListening(
   network?: LatencyReport['network'],
   inference: Inference = 'server',
   channel?: OpenChannel,
+  /** Recognize on the phone with this model (stage 2): nothing reaches the laptop; telemetry is saved on the phone. */
+  phoneModel: ClassifierVariant | null = null,
 ) {
   const [state, setState] = useState<StreamState>({ phase: 'off', signing: false, transcript: [] });
   const [queue] = useState(() => createSpeechQueue());
@@ -75,11 +80,10 @@ export function useAlwaysListening(
     AccessibilityInfo.announceForAccessibility('Always listening is on. The camera stays on.');
     const start = async (): Promise<StreamHandle> => {
       if (inference === 'server') return startStreamSession({ ...common, api: apiFor(jpegUploader), source: getSource() });
-      const deps: StreamDeps<LandmarkedFrame> = {
-        ...common,
-        api: apiFor(landmarkUploader),
-        source: await deviceSource(getSource()),
-      };
+      const api = phoneModel
+        ? phoneStreamApi(await loadPhoneClassifier(phoneModel), phoneLatencyLog)
+        : apiFor(landmarkUploader);
+      const deps: StreamDeps<LandmarkedFrame> = { ...common, api, source: await deviceSource(getSource()) };
       return startStreamSession(deps);
     };
     const pending = start();
@@ -95,7 +99,7 @@ export function useAlwaysListening(
       if (handle.current === h) handle.current = null;
       AccessibilityInfo.announceForAccessibility('Always listening is off.');
     });
-  }, [client, getSource, sessionId, network, queue, inference, channel]);
+  }, [client, getSource, sessionId, network, queue, inference, channel, phoneModel]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
