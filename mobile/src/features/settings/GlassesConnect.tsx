@@ -10,13 +10,16 @@ export function GlassesConnect() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    glassesStatus().then(setStatus);
+    glassesStatus()
+      .then(setStatus)
+      .catch((e: unknown) => console.warn('Glasses status failed:', e));
   }, []);
 
   const connect = () => {
     setBusy(true);
     connectGlasses()
       .then(setStatus)
+      .catch((e: unknown) => console.warn('Glasses connection failed:', e))
       .finally(() => setBusy(false));
   };
 
