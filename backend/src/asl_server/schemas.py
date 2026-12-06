@@ -177,6 +177,47 @@ class StreamLandmarksChunk(BaseModel):
     frames: list[LandmarkFrame] = Field(min_length=1)
 
 
+class ClientResult(BaseModel):
+    status: Literal["recognized", "low_confidence", "no_hands"]
+    predictions: list[Prediction] = Field(max_length=10)
+    model_id: str
+    landmarks_ms: float | None = Field(default=None, ge=0)
+    inference_ms: float | None = Field(default=None, ge=0)
+
+
+class DebugCompareMeta(BaseModel):
+    client_request_id: str | None = None
+    source: FrameSource
+    fps: Fps
+    source_resolution: SourceResolution | None = None
+    client_landmarks: list[LandmarkFrame] = Field(min_length=8, max_length=90)
+    client_landmarker: str | None = None
+    client_result: ClientResult | None = None
+
+
+class PartDistance(BaseModel):
+    pose: float | None = None
+    left_hand: float | None = None
+    right_hand: float | None = None
+
+
+class HandsRatio(BaseModel):
+    server: float = Field(ge=0, le=1)
+    client: float = Field(ge=0, le=1)
+
+
+class DebugCompareResult(BaseModel):
+    request_id: str
+    client_request_id: str | None = None
+    frames: int = Field(ge=0)
+    distance: PartDistance
+    hand_agreement: float = Field(ge=0, le=1)
+    hands_detected_ratio: HandsRatio
+    server: RecognitionResult
+    from_client_landmarks: RecognitionResult
+    client_result: ClientResult | None = None
+
+
 class WindowFinishMeta(BaseModel):
     seq: int = Field(ge=0)
     client_request_id: str | None = None

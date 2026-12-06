@@ -47,16 +47,21 @@ from asl_ml.landmarks import from_frames
 from asl_ml.preprocess import parse_aspect
 from asl_server import API_VERSION
 from asl_server.artifact import load_artifact
+from asl_server.compare import compare
 from asl_server.debug_view import DebugPayload, DebugViewer
 from asl_server.inference import EXTRACTORS, RecognitionService, Trace, load_classifier
 from asl_server.landmark_store import LandmarkStore
 from asl_server.schemas import (
+    DebugCompareMeta,
+    DebugCompareResult,
     ErrorCode,
     FramesMeta,
+    HandsRatio,
     Health,
     LandmarksRequest,
     LatencyReport,
     ModelInfo,
+    PartDistance,
     RecognitionResult,
     StreamChunkMeta,
     StreamChunkResult,
@@ -72,6 +77,7 @@ log = logging.getLogger("asl_server")
 
 MIN_FRAMES = 8
 MAX_FRAMES = 90
+TOP_K = 3  # contract default
 MAX_LANDMARK_FRAMES = 300
 MAX_BODY_BYTES = 32 * 1024 * 1024
 # Starlette spools uploads > spool_max_size to a temp file. Raise it to the body cap so
@@ -481,15 +487,51 @@ def create_app(
             raise APIError(400, "bad_request", str(e)) from e
         return _chunk_result(request, session_id, outcome, body.seq, body.client_request_id)
 
-    @app.post("/v1/debug/compare")
-    def debug_compare_landmarks():
-        raise APIError(501, "not_implemented", "Landmark comparison is a stretch goal")
+    @app.post("/v1/debug/compare", response_model=DebugCompareResult)
+    async def debug_compare_landmarks(request: Request):
+        svc = require_model()
+        meta, blobs = await _read_frames_form(request, DebugCompareMeta, MIN_FRAMES, MAX_FRAMES)
+        if len(meta.client_landmarks) != len(blobs):
+            raise APIError(400, "bad_request", "client_landmarks length != number of frames")
+        timestamps = [f.t_ms for f in meta.client_landmarks]
+        try:
+            server, trace = await run_in_threadpool(svc.recognize_frames, blobs, timestamps, TOP_K)
+        except ValueError as e:
+            raise APIError(400, "bad_request", str(e)) from e
+        size = _size(meta.source_resolution) or trace.images[0].size
+        device, device_trace = svc.recognize_landmarks(meta.client_landmarks, TOP_K, size)
+        c = compare(trace.landmarks, device_trace.landmarks)
+        rid = request.state.request_id
+        result = DebugCompareResult(
+            request_id=rid,
+            client_request_id=meta.client_request_id,
+            frames=len(blobs),
+            distance=PartDistance(**c.distance),
+            hand_agreement=c.hand_agreement,
+            hands_detected_ratio=HandsRatio(
+                server=c.hands_ratio_server, client=c.hands_ratio_device
+            ),
+            server=server.model_copy(update={"request_id": rid}),
+            from_client_landmarks=device.model_copy(update={"request_id": rid}),
+            client_result=meta.client_result,
+        )
+        log.info(
+            "compare %s landmarker=%s distance=%s hand_agreement=%.2f server=%s device=%s",
+            rid,
+            meta.client_landmarker,
+            c.distance,
+            c.hand_agreement,
+            server.speak_text,
+            device.speak_text,
+        )
+        show(request, trace, server, timestamps, meta.source, meta.fps, device_trace.landmarks)
+        return _json(result)
 
     @app.post("/v1/sentence")
     def compose_sentence():
         raise APIError(501, "not_implemented", "Sentence composition is a stretch goal")
 
-    def show(request, trace, result, timestamps_ms, source, fps) -> None:
+    def show(request, trace, result, timestamps_ms, source, fps, device_landmarks=None) -> None:
         """Hands one recognition to the debug viewer, if it is on (non-blocking)."""
         if debug_viewer is None:
             return
@@ -503,6 +545,7 @@ def create_app(
                 fps=fps,
                 keypoint_indices=svc.classifier.kps.indices,
                 confidence_threshold=svc.artifact.info.confidence_threshold,
+                device_landmarks=device_landmarks,
             )
         )
 

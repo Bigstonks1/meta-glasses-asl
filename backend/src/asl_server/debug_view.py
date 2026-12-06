@@ -59,6 +59,7 @@ class DebugPayload:
     fps: float
     keypoint_indices: np.ndarray  # (K,) model keypoint -> 543-point layout
     confidence_threshold: float
+    device_landmarks: Landmarks | None = None  # POST /v1/debug/compare: drawn in white
 
 
 @dataclass
@@ -295,6 +296,9 @@ def frames_pane(p: DebugPayload, i: int, conns) -> np.ndarray:
         frame = np.full((PANE, round(PANE * 9 / 16), 3), 32, np.uint8)
     h, w = frame.shape[:2]
     render(frame, p.trace.landmarks.xyz[i], conns, w, h)
+    device = getattr(p, "device_landmarks", None)
+    if device is not None:
+        render(frame, device.xyz[i], conns, w, h, color=(255, 255, 255))
     lm = p.trace.landmarks
     hands = [
         name

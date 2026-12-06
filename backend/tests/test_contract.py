@@ -98,7 +98,7 @@ CASES = [
                 *frames_files(8),
             ]
         },
-        501,
+        200,
     ),
     ("client", "post", "/v1/sessions", {"json": SESSION}, 201),
     ("client", "post", "/v1/sessions", {"json": {"fps": 15}}, 400),
