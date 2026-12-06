@@ -67,7 +67,7 @@
         "expo-build-properties",
         {
           "android": { "minSdkVersion": 31 },
-          "ios": { "useFrameworks": "static" }
+          "ios": { "useFrameworks": "static", "forceStaticLinking": ["EMWDAT"] }
         }
       ]
     ],
