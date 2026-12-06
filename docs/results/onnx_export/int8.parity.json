@@ -1,0 +1,15 @@
+{
+  "source_model": "transformer-hpl-vidaug-v1",
+  "variant": "int8",
+  "val": "asl_citizen/splits/val.csv (landmarks/asl_citizen/clean)",
+  "bytes": 3640400,
+  "clips": 949,
+  "max_abs_prob_diff": 0.1258082389831543,
+  "top1_agreement": 0.9957850368809273,
+  "decision_agreement": 0.9926238145416227,
+  "tau": 0.95301753282547,
+  "top1_accuracy": {
+    "reference": 0.8998946259220232,
+    "candidate": 0.8977871443624869
+  }
+}
