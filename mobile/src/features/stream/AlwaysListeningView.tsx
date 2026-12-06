@@ -68,7 +68,7 @@ export function whereFramesGo(inference: Inference): string {
   }
 }
 
-export function AlwaysListening({ state, inference }: { state: StreamState; inference: Inference }) {
+export function AlwaysListening({ state, inference, onPhone = false }: { state: StreamState; inference: Inference; onPhone?: boolean }) {
   const reduceMotion = useReduceMotion();
   const [now, setNow] = useState(() => Date.now());
   const [pulse] = useState(() => new Animated.Value(1));
@@ -112,7 +112,7 @@ export function AlwaysListening({ state, inference }: { state: StreamState; infe
       </View>
 
       <Text style={[styles.lead, styles.onLive]}>
-        {whereFramesGo(inference)} Each sign found is spoken aloud.
+        {onPhone ? 'Signs are recognized on the phone. Frames stay on the phone and are not saved.' : whereFramesGo(inference)} Each sign found is spoken aloud.
       </Text>
 
       <Text testID="signing-cue" style={[styles.cue, state.signing && styles.cueOn]}>

@@ -71,7 +71,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
     },
   });
   // Always-on listening (FR12): off on every launch; push-to-recognize is disabled while it is on.
-  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference, channel);
+  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference, channel, phoneModel);
   const overlay = settings.inference === 'device_landmarks' && settings.landmarkOverlay && Platform.OS !== 'web';
   const comparison = useLastComparison();
   const streamOn = always.on;
@@ -145,7 +145,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
         ) : null}
         {settings.source === 'mock' && overlay ? <LandmarkPanel /> : null}
         {streamOn ? (
-          <AlwaysListening state={always.state} inference={settings.inference} />
+          <AlwaysListening state={always.state} inference={settings.inference} onPhone={phoneModel !== null} />
         ) : state.phase === 'capturing' ? (
           <Capturing
             startedAt={state.startedAt}

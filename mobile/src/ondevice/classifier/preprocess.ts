@@ -18,6 +18,12 @@ function point(f: LandmarkFrame, i: number): XY | null {
   return p ? [p[0], p[1]] : null;
 }
 
+/** The factor y is scaled by to give a [width, height] frame the model's frame shape (asl_ml.preprocess.correct_aspect). */
+export function aspectScale(size: readonly [number, number] | undefined, aspectRef: number): number {
+  const k = size ? (aspectRef * size[1]) / size[0] : 1;
+  return Math.abs(k - 1) < 1e-9 ? 1 : k;
+}
+
 /** NumPy's rounding: halves go to the even neighbour. */
 function roundHalfEven(v: number): number {
   const r = Math.round(v);
@@ -47,8 +53,7 @@ function shoulderFrame(frames: XY[][]): { cx: number; cy: number; width: number 
  * Frames resample to num_frames by nearest index; points not detected are 0.
  */
 export function modelInput(frames: LandmarkFrame[], size: readonly [number, number] | undefined, spec: PhoneSpec): Float32Array {
-  const k = size ? (spec.aspectRef * size[1]) / size[0] : 1;
-  const scale = Math.abs(k - 1) < 1e-9 ? 1 : k;
+  const scale = aspectScale(size, spec.aspectRef);
   const at = (f: LandmarkFrame, i: number): XY | null => {
     const p = point(f, i);
     return p ? [p[0], p[1] * scale] : null;
