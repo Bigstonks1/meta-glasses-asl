@@ -104,3 +104,17 @@ index 63a17a5..8058c6e 100644
          // MARK: - Mock Device Kit (DEBUG only)
  
          #if DEBUG
+diff --git a/node_modules/@chrisgocode/expo-meta-wearables-dat/plugin/build/index.js b/node_modules/@chrisgocode/expo-meta-wearables-dat/plugin/build/index.js
+index 37032b8..0ea513d 100644
+--- a/node_modules/@chrisgocode/expo-meta-wearables-dat/plugin/build/index.js
++++ b/node_modules/@chrisgocode/expo-meta-wearables-dat/plugin/build/index.js
+@@ -10,6 +10,9 @@ const FRAMEWORKS = [
+     "MWDATInputs",
+     "MWDATMotion",
+     "MWDATSpeech",
++    // GlassSign: MediaPipe comes through this pod too (see EMWDAT.podspec), also as dynamic frameworks.
++    "MediaPipeTasksCommon",
++    "MediaPipeTasksVision",
+ ];
+ function addUniqueStringToArray(plist, key, value) {
+     const arr = plist[key] ?? [];
