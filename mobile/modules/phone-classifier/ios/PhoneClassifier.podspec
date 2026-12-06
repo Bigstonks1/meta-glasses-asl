@@ -11,14 +11,20 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
-  # A CocoaPods pod, not a Swift package (see HolisticLandmarker.podspec). Expo autolinking turns on
-  # modular headers for it, so Swift can import it as onnxruntime_objc.
-  s.dependency 'onnxruntime-objc', '1.30.0'
+
+  # ONNX Runtime's static library, from the official NuGet package (the onnxruntime-c pod's download
+  # host is gone). scripts/fetch-models.mjs puts it here on macOS; it is gitignored.
+  s.vendored_frameworks = 'onnxruntime.xcframework'
+  s.frameworks = 'CoreFoundation', 'Foundation', 'Network', 'Security', 'SystemConfiguration', 'UIKit'
+  s.weak_frameworks = 'CoreML'
+  s.libraries = 'c++'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_COMPILATION_MODE' => 'wholemodule'
+    'SWIFT_COMPILATION_MODE' => 'wholemodule',
+    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20'
   }
 
-  s.source_files = '**/*.swift'
+  s.source_files = '*.{swift,h,mm}'
+  s.public_header_files = 'GSOrtClassifier.h'
 end

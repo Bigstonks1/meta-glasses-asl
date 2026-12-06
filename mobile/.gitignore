@@ -52,3 +52,5 @@ yarn-error.*
 
 # on-device landmark model (npm run fetch:models)
 /assets/models/
+# ONNX Runtime for iOS (npm run fetch:models, macOS only)
+/modules/phone-classifier/ios/onnxruntime.xcframework/
