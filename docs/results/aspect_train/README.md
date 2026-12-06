@@ -45,6 +45,7 @@ uv run python -m asl_ml.selective --model-dir $M/<id> --target 0.95 \
 | `transformer-hpl-vidaug-v1` | 84.20 | 72.14 | 40.92 | **77.17** |
 | `transformer-hpl-vidaug-portrait-v1` | 84.36 | 71.98 | 44.13 | 77.07 |
 | `transformer-hpl-vidaug-aspect-v1` | 80.21 | 65.36 | 57.66 | 71.33 |
+| `kaggle-islr-1st-ft-vidaug-v1` (comparison only) | 90.23 | 75.19 | 82.51 | 82.51 |
 
 1. **The server's aspect correction is the fix.** On portrait input it adds 36 points for
    vidaug-v1 (40.9 → 77.2). Keep `ASL_ASPECT_REF=4:3`.
@@ -58,6 +59,15 @@ uv run python -m asl_ml.selective --model-dir $M/<id> --target 0.95 \
    signer-robust rule gives τ = 0.9530: test precision 96.6% clean, 95.1% `glasses_like`, 96.8%
    portrait with correction (coverage 61%, 44%, 51%). τ chosen on clean val only (0.6739) gives
    86.4% precision on `glasses_like`, far below the target.
+
+5. **Kaggle-ISLR-1st does not see frame shape at all.** Its published preprocessing standardizes
+   x and y each by its own spread over the clip, which cancels any y-only scale, so the 4:3
+   correction changes nothing (identical results). It is the best model on portrait input
+   (82.5, +5.3 over vidaug-v1 corrected). With τ chosen the same way (MSP, signer-robust, 0.9157)
+   it keeps ≥ 95% test precision on clean, `glasses_like` and portrait at 78%, 55% and 65%
+   coverage, against 61%, 44% and 51% for vidaug-v1. It stays comparison-only: serving it needs
+   its variable-length input in the server and the Kaggle data-terms check (PRD Q5).
+   Added 2026-12-06 with the same commands.
 
 ## Limits
 
