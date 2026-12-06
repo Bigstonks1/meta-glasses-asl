@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: GlassSign Recognition API
-  version: 1.3.0
+  version: 1.4.0
   summary: Contract between the mobile app (Expo/React Native) and the laptop inference server (FastAPI).
   description: |
     This file is the **single source of truth** for the mobile app ↔ server interface.
@@ -13,6 +13,8 @@ info:
     - Timestamps are integer milliseconds since the Unix epoch (`*_ms_epoch`) or relative to clip start (`t_ms`).
     - Landmark coordinates are MediaPipe-normalized: `x`, `y` in [0, 1] relative to image width/height, `z` relative depth.
     - Endpoints tagged `stretch` may return `501 Not Implemented` until built.
+    - Sessions can also be driven over a WebSocket (`x-websocket` at the end of this file). The
+      messages reuse the schemas below; the HTTP routes stay available and give the same results.
   license:
     name: Proprietary (course project)
 
@@ -42,6 +44,10 @@ tags:
       (create a session), the app uploads short overlapping chunks of frames, and the server returns
       each sign as soon as its segment is finished. Landmarks live only in a per-session in-memory
       buffer that is dropped on DELETE or after the idle timeout; frames are never stored.
+  - name: debug
+    description: |
+      Development aids. Not used in the normal recognize flow. Frames are processed in memory and
+      never stored, as for the recognize endpoints.
   - name: stretch
     description: Stretch-goal endpoints (may return 501)
 
@@ -183,6 +189,10 @@ paths:
       description: |
         Used by tests, by Kaggle-format data, and by the on-device-landmarks stretch path.
         Skips MediaPipe on the server.
+
+        On-device clients: send `source_resolution` (the size of the images the landmarks come from)
+        so the server can apply its frame-shape correction. MediaPipe Tasks gives 478 face points;
+        send only the first 468 (drop the iris points) or omit `face`.
       requestBody:
         required: true
         content:
@@ -329,6 +339,38 @@ paths:
         "501": { $ref: "#/components/responses/NotImplemented" }
         "503": { $ref: "#/components/responses/ModelNotLoaded" }
 
+  /v1/sessions/{session_id}/landmarks:
+    post:
+      tags: [stream, stretch]
+      operationId: postStreamLandmarks
+      summary: "[Stretch] Upload the next chunk as landmarks computed on the device"
+      description: |
+        Same as `/v1/sessions/{session_id}/frames`, but the client sends MediaPipe Holistic
+        landmarks instead of JPEG frames (on-device landmarks, FR13). `seq` and `t_ms` follow the
+        same rules. A session takes either frames or landmarks: mixing them returns 400.
+        A window session fed with landmarks ends with `/v1/sessions/{session_id}/recognize` and
+        no frames.
+      x-stretch: true
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamLandmarksChunk" }
+      responses:
+        "200":
+          description: Chunk accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamChunkResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/SessionNotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/ModelNotLoaded" }
+
   /v1/sessions/{session_id}/recognize:
     post:
       tags: [recognize, stream]
@@ -383,6 +425,40 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/SessionNotFound" }
         "501": { $ref: "#/components/responses/NotImplemented" }
+
+  /v1/debug/compare:
+    post:
+      tags: [debug, stretch]
+      operationId: debugCompareLandmarks
+      summary: "[Stretch] Compare the device's landmarks with the server's on the same frames"
+      description: |
+        For checking on-device inference (FR13). The client sends one window of frames and the
+        landmarks it computed on those frames, one landmark frame per JPEG, in the same order.
+        The server runs its own MediaPipe Holistic on the frames, measures how far the two sets
+        of landmarks are apart, and classifies both. The server's debug viewer shows both.
+        The result does not change the served model or τ.
+      x-stretch: true
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/DebugCompareRequest" }
+            encoding:
+              frames:
+                contentType: image/jpeg
+              meta:
+                contentType: application/json
+      responses:
+        "200":
+          description: Comparison
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DebugCompareResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/ModelNotLoaded" }
 
 components:
   securitySchemes:
@@ -566,6 +642,15 @@ components:
             type: string
             contentMediaType: image/jpeg
 
+    SourceResolution:
+      type: array
+      description: |
+        Width and height of the images the landmarks were computed from. Only the aspect ratio is
+        used (for the frame-shape correction). Omit it and no correction is applied.
+      items: { type: integer, minimum: 1 }
+      minItems: 2
+      maxItems: 2
+
     Point3:
       type: array
       description: "[x, y, z]"
@@ -637,6 +722,8 @@ components:
           minimum: 1
           maximum: 10
           default: 3
+        source_resolution:
+          $ref: "#/components/schemas/SourceResolution"
         frames:
           type: array
           minItems: 8
@@ -937,3 +1024,241 @@ components:
           type: boolean
         model_id: { type: string }
         timings: { $ref: "#/components/schemas/StageTimings" }
+
+    StreamLandmarksChunk:
+      type: object
+      required: [seq, fps, frames]
+      properties:
+        seq:
+          type: integer
+          minimum: 0
+        client_request_id: { type: string }
+        fps:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 60
+        source_resolution:
+          $ref: "#/components/schemas/SourceResolution"
+        frames:
+          type: array
+          description: Landmarks per frame; `t_ms` is milliseconds since the session's first frame
+          minItems: 1
+          maxItems: 60
+          items: { $ref: "#/components/schemas/LandmarkFrame" }
+
+    ClientResult:
+      type: object
+      description: What the device itself recognized (full on-device inference), for comparison
+      required: [status, predictions, model_id]
+      properties:
+        status:
+          type: string
+          enum: [recognized, low_confidence, no_hands]
+        predictions:
+          type: array
+          items: { $ref: "#/components/schemas/Prediction" }
+          maxItems: 10
+        model_id: { type: string }
+        landmarks_ms:
+          type: number
+          minimum: 0
+          description: Device time to compute the landmarks of the whole window
+        inference_ms:
+          type: number
+          minimum: 0
+          description: Device time to run the classifier
+
+    DebugCompareMeta:
+      type: object
+      required: [source, fps, client_landmarks]
+      properties:
+        client_request_id: { type: string }
+        source: { $ref: "#/components/schemas/FrameSource" }
+        fps:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 60
+        source_resolution:
+          $ref: "#/components/schemas/SourceResolution"
+        client_landmarks:
+          type: array
+          description: The device's landmarks, one per frame in `frames`, in the same order
+          minItems: 8
+          maxItems: 90
+          items: { $ref: "#/components/schemas/LandmarkFrame" }
+        client_landmarker:
+          type: string
+          description: Name and version of the device's landmark model, for the log
+          examples: ["mediapipe-tasks-holistic 0.10.x"]
+        client_result:
+          $ref: "#/components/schemas/ClientResult"
+
+    DebugCompareRequest:
+      type: object
+      required: [meta, frames]
+      properties:
+        meta: { $ref: "#/components/schemas/DebugCompareMeta" }
+        frames:
+          type: array
+          minItems: 8
+          maxItems: 90
+          items:
+            type: string
+            contentMediaType: image/jpeg
+
+    PartDistance:
+      type: object
+      description: |
+        Mean distance between matching device and server landmarks, in normalized image units
+        (x and y only, before the frame-shape correction), over the frames where both detected the
+        part. `null` if no frame had the part in both.
+      properties:
+        pose: { type: ["number", "null"], minimum: 0 }
+        left_hand: { type: ["number", "null"], minimum: 0 }
+        right_hand: { type: ["number", "null"], minimum: 0 }
+
+    DebugCompareResult:
+      type: object
+      required: [request_id, frames, distance, hand_agreement, hands_detected_ratio, server, from_client_landmarks]
+      properties:
+        request_id: { type: string }
+        client_request_id: { type: string }
+        frames:
+          type: integer
+          minimum: 0
+        distance: { $ref: "#/components/schemas/PartDistance" }
+        hand_agreement:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Fraction of frame-hand pairs where the device and the server agree whether that hand is present
+        hands_detected_ratio:
+          type: object
+          required: [server, client]
+          properties:
+            server: { type: number, minimum: 0, maximum: 1 }
+            client: { type: number, minimum: 0, maximum: 1 }
+        server:
+          $ref: "#/components/schemas/RecognitionResult"
+          description: Server landmarks, server classifier (the normal server path)
+        from_client_landmarks:
+          $ref: "#/components/schemas/RecognitionResult"
+          description: Device landmarks, server classifier
+        client_result:
+          $ref: "#/components/schemas/ClientResult"
+          description: Echo of the device's own result, if sent
+
+    WsFramesHeader:
+      type: object
+      description: |
+        Announces a chunk of frames. Exactly `count` binary messages follow, one JPEG each, in order.
+        Same rules as `/v1/sessions/{session_id}/frames`.
+      required: [type, seq, fps, frame_timestamps_ms, count]
+      properties:
+        type: { const: frames }
+        seq: { type: integer, minimum: 0 }
+        client_request_id: { type: string }
+        fps:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 60
+        frame_timestamps_ms:
+          type: array
+          items: { type: integer, minimum: 0 }
+        count:
+          type: integer
+          minimum: 1
+          maximum: 60
+        source_resolution:
+          $ref: "#/components/schemas/SourceResolution"
+
+    WsLandmarks:
+      description: A chunk of device landmarks, as for `/v1/sessions/{session_id}/landmarks`
+      allOf:
+        - type: object
+          required: [type]
+          properties:
+            type: { const: landmarks }
+        - $ref: "#/components/schemas/StreamLandmarksChunk"
+
+    WsFinish:
+      type: object
+      description: |
+        Window session: recognize everything sent so far (as `/v1/sessions/{session_id}/recognize`
+        with no frames). Stream session: stop listening (as `DELETE /v1/sessions/{session_id}`).
+      required: [type, seq]
+      properties:
+        type: { const: finish }
+        seq:
+          type: integer
+          minimum: 0
+          description: The next chunk number after the last chunk
+        client_request_id: { type: string }
+
+    WsClientMessage:
+      oneOf:
+        - $ref: "#/components/schemas/WsFramesHeader"
+        - $ref: "#/components/schemas/WsLandmarks"
+        - $ref: "#/components/schemas/WsFinish"
+
+    WsChunkResult:
+      allOf:
+        - type: object
+          required: [type]
+          properties:
+            type: { const: chunk_result }
+        - $ref: "#/components/schemas/StreamChunkResult"
+
+    WsResult:
+      description: Window session result. The server then closes the socket (code 1000)
+      allOf:
+        - type: object
+          required: [type]
+          properties:
+            type: { const: result }
+        - $ref: "#/components/schemas/RecognitionResult"
+
+    WsEnded:
+      description: Stream session ended; `segments` holds a final sign, if any. The server then closes the socket (code 1000)
+      allOf:
+        - type: object
+          required: [type]
+          properties:
+            type: { const: ended }
+        - $ref: "#/components/schemas/StreamChunkResult"
+
+    WsError:
+      description: |
+        The message was rejected. The `code` values and their meaning match the HTTP errors.
+        After `session_not_found`, `unauthorized` or `internal` the server closes the socket (code 1008 or 1011);
+        after `bad_request` or `payload_too_large` the session stays open.
+      allOf:
+        - type: object
+          required: [type]
+          properties:
+            type: { const: error }
+        - $ref: "#/components/schemas/Error"
+
+    WsServerMessage:
+      oneOf:
+        - $ref: "#/components/schemas/WsChunkResult"
+        - $ref: "#/components/schemas/WsResult"
+        - $ref: "#/components/schemas/WsEnded"
+        - $ref: "#/components/schemas/WsError"
+
+x-websocket:
+  path: /v1/sessions/{session_id}/ws
+  summary: "[Stretch] Drive one session over a WebSocket instead of one HTTP request per chunk"
+  description: |
+    Create the session with `POST /v1/sessions` first, then open
+    `ws://{host}:{port}/v1/sessions/{session_id}/ws`. Send `X-API-Key` as a header on the upgrade
+    request when the server sets `ASL_API_KEY`; without it the server closes with code 1008.
+    An unknown session closes with code 1008.
+
+    Client messages are `WsClientMessage` as JSON text, plus the binary JPEG messages that follow a
+    `WsFramesHeader`. The server answers each chunk with `WsChunkResult` and `finish` with
+    `WsResult` (window session) or `WsEnded` (stream session), then closes. Any rejected message
+    gets a `WsError`. Results equal those of the HTTP routes for the same frames or landmarks.
+    Closing the socket without `finish` ends the session, as `DELETE /v1/sessions/{session_id}` does.
+  client_message: { $ref: "#/components/schemas/WsClientMessage" }
+  server_message: { $ref: "#/components/schemas/WsServerMessage" }
