@@ -22,7 +22,15 @@ export type Settings = {
    * the server must also be started with ASL_LANDMARK_STORE). Off on every launch.
    */
   storeLandmarks: boolean;
+  /** Where landmarks are computed (FR13). `device_landmarks`: on the phone; the laptop still classifies. */
+  inference: Inference;
+  /** Device inference only: draw the phone's landmarks over the preview. */
+  landmarkOverlay: boolean;
+  /** Device inference only: after each push window, send its frames and landmarks to /v1/debug/compare. */
+  debugCompare: boolean;
 };
+
+export type Inference = 'server' | 'device_landmarks';
 
 /** Capture window choices in Settings. 2.5 s is the FR2 default; 5.5 s is for slower signers and the glasses spike. */
 export const WINDOW_CHOICES_MS = [2500, 5500] as const;
@@ -39,6 +47,9 @@ export const DEFAULT_SETTINGS: Settings = {
   network: 'unknown',
   windowMs: WINDOW_CHOICES_MS[0],
   storeLandmarks: false,
+  inference: 'server',
+  landmarkOverlay: true,
+  debugCompare: false,
 };
 
 const KEY = 'glasssign.settings.v1';
@@ -46,6 +57,7 @@ const KEY = 'glasssign.settings.v1';
 const SOURCES = ['glasses', 'phone_camera', 'mock'] as const satisfies readonly FrameSourceKind[];
 const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
 const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
+const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
 const NETWORKS = ['wifi', 'hotspot', 'tunnel', 'unknown'] as const satisfies readonly Settings['network'][];
 
 function oneOf<T>(choices: readonly T[], value: unknown, fallback: T): T {
@@ -68,6 +80,9 @@ export function parseSettings(saved: unknown): Settings {
     network: oneOf(NETWORKS, s.network, d.network),
     windowMs: oneOf(WINDOW_CHOICES_MS, s.windowMs, d.windowMs),
     storeLandmarks: false,
+    inference: oneOf(INFERENCES, s.inference, d.inference),
+    landmarkOverlay: typeof s.landmarkOverlay === 'boolean' ? s.landmarkOverlay : d.landmarkOverlay,
+    debugCompare: typeof s.debugCompare === 'boolean' ? s.debugCompare : d.debugCompare,
   };
 }
 

@@ -6,7 +6,7 @@ import { type FrameSourceKind, GLASSES_RESOLUTIONS, type GlassesResolution, SOUR
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { useEffectReducer } from '../../ui/useEffectReducer';
 import { GlassesConnect } from './GlassesConnect';
-import { type Settings, WINDOW_CHOICES_MS } from './settings';
+import { type Inference, type Settings, WINDOW_CHOICES_MS } from './settings';
 import { initialSettingsState, type SettingsEffect, type SettingsEvent, settingsReducer } from './settingsReducer';
 import { testConnection } from './testConnection';
 
@@ -20,6 +20,12 @@ const MOCK_SET_LABELS: Record<MockSet, string> = {
   hands: 'Shapes in view',
   dark: 'Lens covered',
 };
+
+const INFERENCE_LABELS: Record<Inference, string> = {
+  server: 'Laptop',
+  device_landmarks: 'Phone landmarks',
+};
+const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
 
 const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
 const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
@@ -48,6 +54,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   };
   const [state, dispatch] = useEffectReducer(settingsReducer, () => initialSettingsState(initial, AVAILABLE_SOURCES), run);
   const { serverUrl, apiKey, source, mockSet, glassesResolution, windowMs, storeLandmarks } = state.draft;
+  const { inference, landmarkOverlay, debugCompare } = state.draft;
   const error = state.urlError;
   const check = state.check;
   const save = () => dispatch({ type: 'save-pressed' });
@@ -223,6 +230,61 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
         </Text>
       </View>
 
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="inference-label">
+          Landmarks computed on
+        </Text>
+        <PillRow
+          labelledBy="inference-label"
+          choices={INFERENCES}
+          selected={inference}
+          label={(v) => INFERENCE_LABELS[v]}
+          testID={(v) => `inference-${v}`}
+          onPick={(value) => dispatch({ type: 'inference-picked', value })}
+        />
+        <Text style={styles.hint}>
+          Phone landmarks: the phone runs MediaPipe and sends only landmarks, not video. The laptop still recognizes
+          the sign. Needs a build with on-device inference.
+        </Text>
+      </View>
+
+      {inference === 'device_landmarks' ? (
+        <>
+          <View style={styles.field}>
+            <Text style={styles.label} nativeID="overlay-label">
+              Landmark overlay
+            </Text>
+            <PillRow
+              labelledBy="overlay-label"
+              choices={[false, true]}
+              selected={landmarkOverlay}
+              label={(on) => (on ? 'On' : 'Off')}
+              testID={(on) => `overlay-${on ? 'on' : 'off'}`}
+              onPick={(value) => dispatch({ type: 'overlay-picked', value })}
+            />
+            <Text style={styles.hint}>Draws the landmarks from the phone over the camera view while it captures.</Text>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label} nativeID="compare-label">
+              Compare with laptop
+            </Text>
+            <PillRow
+              labelledBy="compare-label"
+              choices={[false, true]}
+              selected={debugCompare}
+              label={(on) => (on ? 'On' : 'Off')}
+              testID={(on) => `compare-${on ? 'on' : 'off'}`}
+              onPick={(value) => dispatch({ type: 'compare-picked', value })}
+            />
+            <Text style={styles.hint}>
+              For debugging. After each sign, also sends its frames to the laptop, which compares its own landmarks
+              with those from the phone and shows both in the debug window. Frames are not saved.
+            </Text>
+          </View>
+        </>
+      ) : null}
+
       <View style={styles.actions}>
         <Pressable testID="save-settings" accessibilityRole="button" onPress={save} style={styles.primary}>
           <Text style={styles.primaryText}>Save</Text>
@@ -232,6 +294,32 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
         </Pressable>
       </View>
     </ScrollView>
+  );
+}
+
+function PillRow<T extends string | boolean>(props: {
+  labelledBy: string;
+  choices: readonly T[];
+  selected: T;
+  label: (value: T) => string;
+  testID: (value: T) => string;
+  onPick: (value: T) => void;
+}) {
+  return (
+    <View style={styles.pillRow} accessibilityRole="radiogroup" accessibilityLabelledBy={props.labelledBy}>
+      {props.choices.map((value) => (
+        <Pressable
+          key={String(value)}
+          testID={props.testID(value)}
+          accessibilityRole="radio"
+          accessibilityState={{ checked: value === props.selected }}
+          onPress={() => props.onPick(value)}
+          style={[styles.pill, value === props.selected && styles.pillSelected]}
+        >
+          <Text style={[styles.pillText, value === props.selected && styles.pillTextSelected]}>{props.label(value)}</Text>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 

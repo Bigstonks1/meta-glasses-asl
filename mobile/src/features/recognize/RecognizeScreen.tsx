@@ -4,6 +4,9 @@ import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, Vie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
+import { describeComparison } from '../../ondevice/deviceRecognition';
+import { LandmarkOverlay, LandmarkPanel } from '../../ondevice/LandmarkOverlay';
+import { useLastComparison } from '../../ondevice/latestDetection';
 import { createSource } from '../../sources';
 import { SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
@@ -48,13 +51,17 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
     network: settings.network,
     maxWindowMs: settings.windowMs,
     storeLandmarks: settings.storeLandmarks,
+    inference: settings.inference,
+    debugCompare: settings.debugCompare,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
     },
   });
   // Always-on listening (FR12): off on every launch; push-to-recognize is disabled while it is on.
-  const always = useAlwaysListening(client, getSource, sessionId, settings.network);
+  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference);
+  const overlay = settings.inference === 'device_landmarks' && settings.landmarkOverlay && Platform.OS !== 'web';
+  const comparison = useLastComparison();
   const streamOn = always.on;
   const [signerOpen, setSignerOpen] = useState(false);
   const pushLive = state.phase === 'capturing';
@@ -116,8 +123,13 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
 
       <ScrollView contentContainerStyle={styles.body}>
         {settings.storeLandmarks ? <RecordingBanner /> : null}
-        {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
-        {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
+        {settings.source === 'phone_camera' && Platform.OS !== 'web' ? (
+          <CameraPreview cameraRef={cameraRef}>{overlay ? <LandmarkOverlay /> : null}</CameraPreview>
+        ) : null}
+        {settings.source === 'glasses' && Platform.OS !== 'web' ? (
+          <GlassesPreview>{overlay ? <LandmarkOverlay /> : null}</GlassesPreview>
+        ) : null}
+        {settings.source === 'mock' && overlay ? <LandmarkPanel /> : null}
         {streamOn ? (
           <AlwaysListening state={always.state} />
         ) : state.phase === 'capturing' ? (
@@ -147,6 +159,11 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
             hero="Ready"
           />
         )}
+        {settings.inference === 'device_landmarks' && settings.debugCompare && comparison ? (
+          <Text testID="compare-line" style={styles.debug}>
+            {describeComparison(comparison)}
+          </Text>
+        ) : null}
       </ScrollView>
 
       <View style={styles.footer}>

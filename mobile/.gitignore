@@ -49,3 +49,6 @@ yarn-error.*
 /coverage
 /.mock
 /.screens
+
+# on-device landmark model (npm run fetch:models)
+/assets/models/

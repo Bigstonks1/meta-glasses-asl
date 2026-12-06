@@ -2,18 +2,16 @@ import {
   type ApiClient,
   createStreamSession,
   endStreamSession,
-  finishWindowSession,
   type FramesMeta,
   type LatencyReport,
-  postStreamChunk,
   type RecognitionResult,
-  recognizeFrames,
   reportLatency,
   type StreamSession,
 } from '../../api/client';
 import type { Frame, FrameSource, StreamInfo } from '../../sources/types';
 import { TARGET_FPS } from '../../sources/types';
 import { chunkFps } from '../stream/streamController';
+import { jpegUploader, type Uploader } from './uploader';
 
 export const MAX_WINDOW_MS = 2500; // FR2
 export const MIN_FRAMES = 8;
@@ -38,9 +36,9 @@ export class CancelledError extends Error {
   }
 }
 
-export type RecognitionDeps = {
+export type RecognitionDeps<F extends Frame = Frame> = {
   client: ApiClient;
-  source: FrameSource;
+  source: FrameSource<F>;
   sessionId: string;
   speak: (text: string) => Promise<number | undefined>;
   newId?: () => string;
@@ -58,6 +56,17 @@ export type RecognitionDeps = {
   /** Called as soon as the server answers, before speech starts. */
   onResult?: (result: RecognitionResult) => void;
 };
+
+/** Deps for a source whose frames go to the server through `uploader` (JPEGs or device landmarks). */
+export type UploadDeps<F extends Frame> = RecognitionDeps<F> & {
+  uploader: Uploader<F>;
+  /** Runs after the answer is spoken, before the frames are released (debug compare). Errors are logged only. */
+  afterAnswer?: (frames: F[]) => Promise<void>;
+};
+
+async function runAfterAnswer<F extends Frame>(deps: UploadDeps<F>, frames: F[]): Promise<void> {
+  await deps.afterAnswer?.(frames).catch((e: unknown) => console.warn('After-answer step failed:', e));
+}
 
 export type RecognitionOutcome = {
   result: RecognitionResult;
@@ -95,16 +104,21 @@ function tooFewFrames(n: number): Error {
  * `stopRequested` resolves with 'cancel', nothing is classified and this
  * rejects with CancelledError.
  */
-export async function runRecognition(
-  deps: RecognitionDeps,
+export function runRecognition(deps: RecognitionDeps, stopRequested: Promise<StopReason | void>): Promise<RecognitionOutcome> {
+  return runRecognitionWith({ ...deps, uploader: jpegUploader }, stopRequested);
+}
+
+/** runRecognition for any uploader, e.g. device landmarks (FR13). */
+export async function runRecognitionWith<F extends Frame>(
+  deps: UploadDeps<F>,
   stopRequested: Promise<StopReason | void>,
 ): Promise<RecognitionOutcome> {
   try {
-    return await recognizeDuringCapture(deps, stopRequested);
+    return await duringCapture(deps, stopRequested);
   } catch (e) {
     if (!(e instanceof StreamUnavailableError)) throw e;
     console.warn(`Frames go to the server after the window closes: ${e.message}`);
-    return recognizeAfterCapture(deps, stopRequested);
+    return afterCapture(deps, stopRequested);
   }
 }
 
@@ -114,15 +128,19 @@ export async function runRecognition(
  * frames go with the request that closes the window. Rejects with
  * StreamUnavailableError, before the window opens, if the source cannot stream.
  */
-export async function recognizeDuringCapture(
-  deps: RecognitionDeps,
+export function recognizeDuringCapture(deps: RecognitionDeps, stopRequested: Promise<StopReason | void>): Promise<RecognitionOutcome> {
+  return duringCapture({ ...deps, uploader: jpegUploader }, stopRequested);
+}
+
+async function duringCapture<F extends Frame>(
+  deps: UploadDeps<F>,
   stopRequested: Promise<StopReason | void>,
 ): Promise<RecognitionOutcome> {
   const now = deps.now ?? Date.now;
   const newId = deps.newId ?? (() => Math.random().toString(36).slice(2));
   const clientRequestId = newId();
   const timeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
-  const { client, source } = deps;
+  const { client, source, uploader } = deps;
 
   const captureStart = now();
   const sessionRequest = createStreamSession(
@@ -140,8 +158,8 @@ export async function recognizeDuringCapture(
   sessionRequest.catch(() => {}); // awaited below
   const dropSession = (s: StreamSession) => void endStreamSession(client, s.session_id).catch(() => {});
 
-  const frames: Frame[] = []; // every frame handed out; released at the end
-  let pending: Frame[] = [];
+  const frames: F[] = []; // every frame handed out; released at the end
+  let pending: F[] = [];
   let streamError: Error | undefined;
   let streamFailed: () => void = () => {};
   const failure = new Promise<StopReason>((resolve) => (streamFailed = () => resolve('finish')));
@@ -174,9 +192,9 @@ export async function recognizeDuringCapture(
 
   let seq = 0;
   let payloadBytes: number | undefined = 0;
-  const post = async (batch: Frame[]) => {
+  const post = async (batch: F[]) => {
     const meta = { seq: seq++, fps: info.fps, frame_timestamps_ms: batch.map((f) => f.t_ms) };
-    const sent = await postStreamChunk(client, session.session_id, meta, batch, timeoutMs);
+    const sent = await uploader.chunk(client, session.session_id, meta, batch, timeoutMs);
     payloadBytes = sent.payloadBytes === undefined || payloadBytes === undefined ? undefined : payloadBytes + sent.payloadBytes;
   };
   let inFlight: Promise<void> | null = null;
@@ -221,7 +239,7 @@ export async function recognizeDuringCapture(
     const last = pending.splice(0);
 
     const requestSent = now();
-    const finished = await finishWindowSession(
+    const finished = await uploader.finish(
       client,
       session.session_id,
       {
@@ -235,7 +253,7 @@ export async function recognizeDuringCapture(
       timeoutMs,
     );
     const bytes = finished.payloadBytes === undefined || payloadBytes === undefined ? undefined : payloadBytes + finished.payloadBytes;
-    return await speakAndReport(deps, {
+    const outcome = await speakAndReport(deps, {
       result: finished.result,
       clientRequestId,
       captureStart,
@@ -246,14 +264,20 @@ export async function recognizeDuringCapture(
       payloadBytes: bytes,
       fps: chunkFps(frames, info.fps),
     });
+    await runAfterAnswer(deps, frames);
+    return outcome;
   } finally {
     source.releaseFrames(frames);
   }
 }
 
 /** Captures the whole window, then sends every frame in one /v1/recognize/frames request. */
-export async function recognizeAfterCapture(
-  deps: RecognitionDeps,
+export function recognizeAfterCapture(deps: RecognitionDeps, stopRequested: Promise<StopReason | void>): Promise<RecognitionOutcome> {
+  return afterCapture({ ...deps, uploader: jpegUploader }, stopRequested);
+}
+
+async function afterCapture<F extends Frame>(
+  deps: UploadDeps<F>,
   stopRequested: Promise<StopReason | void>,
 ): Promise<RecognitionOutcome> {
   const now = deps.now ?? Date.now;
@@ -285,13 +309,13 @@ export async function recognizeAfterCapture(
     };
 
     const requestSent = now();
-    const { result, payloadBytes } = await recognizeFrames(
+    const { result, payloadBytes } = await deps.uploader.whole(
       deps.client,
       meta,
       frames,
       deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
     );
-    return await speakAndReport(deps, {
+    const outcome = await speakAndReport(deps, {
       result,
       clientRequestId,
       captureStart,
@@ -302,6 +326,8 @@ export async function recognizeAfterCapture(
       payloadBytes,
       fps: capture.fps,
     });
+    await runAfterAnswer(deps, frames);
+    return outcome;
   } finally {
     await capture.cleanup?.();
   }
@@ -320,7 +346,7 @@ type Answered = {
 };
 
 /** Shows the answer, speaks exactly speak_text, and posts push-mode latency telemetry. */
-async function speakAndReport(deps: RecognitionDeps, a: Answered): Promise<RecognitionOutcome> {
+async function speakAndReport<F extends Frame>(deps: RecognitionDeps<F>, a: Answered): Promise<RecognitionOutcome> {
   deps.onResult?.(a.result);
   const ttsStart = await deps.speak(a.result.speak_text);
   const latency: LatencyReport = {

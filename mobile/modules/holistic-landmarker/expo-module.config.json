@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["HolisticLandmarkerModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.holisticlandmarker.HolisticLandmarkerModule"]
+  }
+}

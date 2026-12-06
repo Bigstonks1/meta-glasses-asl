@@ -1,5 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { color, font, size, space, touch } from '../../ui/tokens';
@@ -9,7 +9,7 @@ import { color, font, size, space, touch } from '../../ui/tokens';
  * the camera reports ready (and cleared on error or unmount), so the source can
  * fail fast with a clear message instead of capturing from a dead camera.
  */
-export function CameraPreview({ cameraRef }: { cameraRef: RefObject<CameraView | null> }) {
+export function CameraPreview({ cameraRef, children }: { cameraRef: RefObject<CameraView | null>; children?: ReactNode }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [mountError, setMountError] = useState<string | null>(null);
   const local = useRef<CameraView>(null);
@@ -65,7 +65,9 @@ export function CameraPreview({ cameraRef }: { cameraRef: RefObject<CameraView |
         cameraRef.current = null;
         setMountError(e.message);
       }}
-    />
+    >
+      {children}
+    </CameraView>
   );
 }
 
