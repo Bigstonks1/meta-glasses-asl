@@ -28,7 +28,11 @@ export type Settings = {
   landmarkOverlay: boolean;
   /** Device inference only: after each push window, send its frames and landmarks to /v1/debug/compare. */
   debugCompare: boolean;
+  /** How session chunks reach the server: one HTTP request each, or one WebSocket per session. */
+  transport: Transport;
 };
+
+export type Transport = 'http' | 'websocket';
 
 export type Inference = 'server' | 'device_landmarks';
 
@@ -50,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inference: 'server',
   landmarkOverlay: true,
   debugCompare: false,
+  transport: 'http',
 };
 
 const KEY = 'glasssign.settings.v1';
@@ -58,6 +63,7 @@ const SOURCES = ['glasses', 'phone_camera', 'mock'] as const satisfies readonly 
 const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
 const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
 const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
+const TRANSPORTS = ['http', 'websocket'] as const satisfies readonly Transport[];
 const NETWORKS = ['wifi', 'hotspot', 'tunnel', 'unknown'] as const satisfies readonly Settings['network'][];
 
 function oneOf<T>(choices: readonly T[], value: unknown, fallback: T): T {
@@ -83,6 +89,7 @@ export function parseSettings(saved: unknown): Settings {
     inference: oneOf(INFERENCES, s.inference, d.inference),
     landmarkOverlay: typeof s.landmarkOverlay === 'boolean' ? s.landmarkOverlay : d.landmarkOverlay,
     debugCompare: typeof s.debugCompare === 'boolean' ? s.debugCompare : d.debugCompare,
+    transport: oneOf(TRANSPORTS, s.transport, d.transport),
   };
 }
 

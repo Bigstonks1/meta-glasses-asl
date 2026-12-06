@@ -8,6 +8,7 @@ import {
   endStreamSession,
   reportLatency,
 } from '../../api/client';
+import { httpChannel, type OpenChannel, type SessionChannel } from '../../api/sessionChannel';
 import { deviceSource } from '../../ondevice/deviceRecognition';
 import type { LandmarkedFrame } from '../../ondevice/landmarkingSource';
 import type { Frame, FrameSource } from '../../sources/types';
@@ -24,6 +25,29 @@ import {
 
 export type { StreamState } from './streamController';
 
+/** A listening session's routes: created over HTTP, then its chunks and end go through `open`'s channel. */
+export function streamApi<F extends Frame>(client: ApiClient, open: OpenChannel, uploader: Uploader<F>): StreamApi<F> {
+  let channel: SessionChannel | undefined;
+  return {
+    async createSession(body) {
+      const session = await createStreamSession(client, body);
+      try {
+        channel = await open(session);
+      } catch (e) {
+        void endStreamSession(client, session.session_id).catch(() => {});
+        throw e;
+      }
+      return session;
+    },
+    postChunk(_id, meta, frames) {
+      if (!channel) return Promise.reject(new Error('No session open'));
+      return uploader.chunk(channel, meta, frames);
+    },
+    endSession: (id) => (channel ? channel.end() : endStreamSession(client, id)),
+    reportLatency: (report) => reportLatency(client, report),
+  };
+}
+
 /**
  * Always-on listening (FR12) for the Recognize screen. Off on every launch:
  * the state lives only in memory. toggle() turns it on or off; leaving the
@@ -35,6 +59,7 @@ export function useAlwaysListening(
   sessionId: string,
   network?: LatencyReport['network'],
   inference: Inference = 'server',
+  channel?: OpenChannel,
 ) {
   const [state, setState] = useState<StreamState>({ phase: 'off', signing: false, transcript: [] });
   const [queue] = useState(() => createSpeechQueue());
@@ -45,12 +70,7 @@ export function useAlwaysListening(
       void handle.current.stop('user');
       return;
     }
-    const apiFor = <F extends Frame>(uploader: Uploader<F>): StreamApi<F> => ({
-      createSession: (body) => createStreamSession(client, body),
-      postChunk: (id, meta, frames) => uploader.chunk(client, id, meta, frames),
-      endSession: (id) => endStreamSession(client, id),
-      reportLatency: (report) => reportLatency(client, report),
-    });
+    const apiFor = <F extends Frame>(uploader: Uploader<F>) => streamApi(client, channel ?? httpChannel(client), uploader);
     const common = { speak: (text: string) => queue.enqueue(text), sessionId, network, onChange: setState };
     AccessibilityInfo.announceForAccessibility('Always listening is on. The camera stays on.');
     const start = async (): Promise<StreamHandle> => {
@@ -75,7 +95,7 @@ export function useAlwaysListening(
       if (handle.current === h) handle.current = null;
       AccessibilityInfo.announceForAccessibility('Always listening is off.');
     });
-  }, [client, getSource, sessionId, network, queue, inference]);
+  }, [client, getSource, sessionId, network, queue, inference, channel]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {

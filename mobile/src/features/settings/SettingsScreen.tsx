@@ -6,7 +6,7 @@ import { type FrameSourceKind, GLASSES_RESOLUTIONS, type GlassesResolution, SOUR
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { useEffectReducer } from '../../ui/useEffectReducer';
 import { GlassesConnect } from './GlassesConnect';
-import { type Inference, type Settings, WINDOW_CHOICES_MS } from './settings';
+import { type Inference, type Settings, type Transport, WINDOW_CHOICES_MS } from './settings';
 import { initialSettingsState, type SettingsEffect, type SettingsEvent, settingsReducer } from './settingsReducer';
 import { testConnection } from './testConnection';
 
@@ -26,6 +26,8 @@ const INFERENCE_LABELS: Record<Inference, string> = {
   device_landmarks: 'Phone landmarks',
 };
 const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
+const TRANSPORT_LABELS: Record<Transport, string> = { http: 'HTTP', websocket: 'WebSocket' };
+const TRANSPORTS = ['http', 'websocket'] as const satisfies readonly Transport[];
 
 const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
 const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
@@ -54,7 +56,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   };
   const [state, dispatch] = useEffectReducer(settingsReducer, () => initialSettingsState(initial, AVAILABLE_SOURCES), run);
   const { serverUrl, apiKey, source, mockSet, glassesResolution, windowMs, storeLandmarks } = state.draft;
-  const { inference, landmarkOverlay, debugCompare } = state.draft;
+  const { inference, landmarkOverlay, debugCompare, transport } = state.draft;
   const error = state.urlError;
   const check = state.check;
   const save = () => dispatch({ type: 'save-pressed' });
@@ -284,6 +286,24 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           </View>
         </>
       ) : null}
+
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="transport-label">
+          Connection
+        </Text>
+        <PillRow
+          labelledBy="transport-label"
+          choices={TRANSPORTS}
+          selected={transport}
+          label={(v) => TRANSPORT_LABELS[v]}
+          testID={(v) => `transport-${v}`}
+          onPick={(value) => dispatch({ type: 'transport-picked', value })}
+        />
+        <Text style={styles.hint}>
+          WebSocket keeps one connection open per sign or listening session, instead of one request per chunk.
+          Results are the same.
+        </Text>
+      </View>
 
       <View style={styles.actions}>
         <Pressable testID="save-settings" accessibilityRole="button" onPress={save} style={styles.primary}>

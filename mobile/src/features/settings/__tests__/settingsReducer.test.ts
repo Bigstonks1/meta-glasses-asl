@@ -21,13 +21,14 @@ describe('settings screen', () => {
       { type: 'server-url-edited', value: ' 192.168.1.20:8001/ ' },
       { type: 'api-key-edited', value: ' k ' },
       { type: 'window-picked', value: 5500 },
+      { type: 'transport-picked', value: 'websocket' },
       { type: 'save-pressed' },
     ]);
 
     expect(effects).toEqual([
       {
         type: 'save-settings',
-        draft: { ...initialSettingsState(DEFAULT_SETTINGS, ['mock']).draft, serverUrl: 'http://192.168.1.20:8001', apiKey: 'k', windowMs: 5500 },
+        draft: { ...initialSettingsState(DEFAULT_SETTINGS, ['mock']).draft, serverUrl: 'http://192.168.1.20:8001', apiKey: 'k', windowMs: 5500, transport: 'websocket' },
       },
     ]);
   });

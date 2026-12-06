@@ -1,9 +1,10 @@
 import type { CameraView } from 'expo-camera';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
+import { httpChannel, socketChannel } from '../../api/sessionChannel';
 import { describeComparison } from '../../ondevice/deviceRecognition';
 import { LandmarkOverlay, LandmarkPanel } from '../../ondevice/LandmarkOverlay';
 import { useLastComparison } from '../../ondevice/latestDetection';
@@ -47,7 +48,15 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
     () => createSource(settings.source, () => cameraRef.current, settings.mockSet, settings.glassesResolution),
     [settings.source, settings.mockSet, settings.glassesResolution],
   );
+  const channel = useMemo(
+    () =>
+      settings.transport === 'websocket'
+        ? socketChannel({ baseUrl: settings.serverUrl, apiKey: settings.apiKey })
+        : httpChannel(client),
+    [settings.transport, settings.serverUrl, settings.apiKey, client],
+  );
   const { state, toggle } = useRecognize(client, getSource, sessionId, {
+    channel,
     network: settings.network,
     maxWindowMs: settings.windowMs,
     storeLandmarks: settings.storeLandmarks,
@@ -59,7 +68,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
     },
   });
   // Always-on listening (FR12): off on every launch; push-to-recognize is disabled while it is on.
-  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference);
+  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference, channel);
   const overlay = settings.inference === 'device_landmarks' && settings.landmarkOverlay && Platform.OS !== 'web';
   const comparison = useLastComparison();
   const streamOn = always.on;

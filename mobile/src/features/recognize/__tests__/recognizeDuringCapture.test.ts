@@ -1,6 +1,8 @@
 import { createApiClient, type WindowFinishMeta } from '../../../api/client';
 import type { Capture, Frame, FrameSource } from '../../../sources/types';
+import { socketChannel } from '../../../api/sessionChannel';
 import { fakeServer } from '../../../test/fakeServer';
+import { fakeSocketServer } from '../../../test/fakeSocket';
 import { CancelledError, runRecognition } from '../runRecognition';
 
 jest.mock('../../../api/appendJpeg', () => ({ appendJpeg: jest.fn(async () => 500) }));
@@ -80,6 +82,33 @@ describe('runRecognition with a streaming source', () => {
     expect(metas.flatMap((m) => m.frame_timestamps_ms)).toEqual(Array.from({ length: 15 }, (_, i) => i * 66));
     expect(speak).toHaveBeenCalledWith('thank you');
     expect(server.latencyReports()[0]).toMatchObject({ request_id: 'req-1', mode: 'push', frame_count: 15 });
+    expect(source.released).toHaveLength(15);
+  });
+
+  it('sends the window over one WebSocket when the transport is WebSocket', async () => {
+    const { client, speak, paths } = setup();
+    const ws = fakeSocketServer('window');
+    const channel = socketChannel({ baseUrl: 'http://localhost:4010', WebSocket: ws.WebSocket, readJpeg: async () => new ArrayBuffer(500) });
+    const source = streamingSource();
+    const { stopped, stop } = deferredStop();
+
+    const run = runRecognition({ client, source, sessionId: SESSION, speak, channel, newId: () => 'c-1' }, stopped);
+    await until(() => ws.sockets.length === 1);
+    source.emit(10);
+    await until(() => ws.sockets[0].binary > 0);
+    source.emit(5);
+    stop('finish');
+    const outcome = await run;
+    await outcome.telemetry;
+
+    const [socket] = ws.sockets;
+    expect(socket.url).toBe('ws://localhost:4010/v1/sessions/sess-1/ws');
+    expect(socket.binary).toBe(15);
+    expect(socket.received.at(-1)).toMatchObject({ type: 'finish', client_request_id: 'c-1' });
+    expect(paths().filter((p) => p.includes('sess-1'))).toEqual([]);
+    expect(outcome.result.request_id).toBe('ws-result');
+    expect(speak).toHaveBeenCalledWith('thank you');
+    expect(outcome.latency.payload_bytes).toBe(15 * 500);
     expect(source.released).toHaveLength(15);
   });
 
