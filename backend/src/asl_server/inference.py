@@ -58,7 +58,7 @@ class Classifier(Protocol):
 def _preparer(artifact: ModelArtifact):
     cfg = artifact.config
     kps = load_keypoint_set(cfg["keypoint_set"])
-    return kps, cfg["normalization"], int(cfg["num_frames"])
+    return kps, cfg["normalization"], int(cfg["num_frames"]), cfg.get("fill", "zero")
 
 
 class HolisticLandmarkExtractor:
@@ -124,10 +124,10 @@ class FakeClassifier:
 
     def __init__(self, artifact: ModelArtifact):
         self.num_classes = len(artifact.labels)
-        self.kps, self.normalization, self.num_frames = _preparer(artifact)
+        self.kps, self.normalization, self.num_frames, self.fill = _preparer(artifact)
 
     def prepare(self, lm: Landmarks) -> np.ndarray:
-        return preprocess(lm, self.kps, self.normalization, self.num_frames)
+        return preprocess(lm, self.kps, self.normalization, self.num_frames, fill=self.fill)
 
     def predict(self, x: np.ndarray) -> list[float]:
         rng = random.Random(hashlib.sha256(x.tobytes()).digest())
@@ -147,7 +147,7 @@ class TorchScriptClassifier:
         self.torch = torch
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model = torch.jit.load(str(artifact.weights_file), map_location=self.device).eval()
-        self.kps, self.normalization, self.num_frames = _preparer(artifact)
+        self.kps, self.normalization, self.num_frames, self.fill = _preparer(artifact)
         n = len(artifact.labels)
         out = self._logits(np.zeros((self.num_frames, self.kps.size, 2), np.float32))
         if out.shape[-1] != n:
@@ -158,7 +158,7 @@ class TorchScriptClassifier:
             return self.model(self.torch.from_numpy(x)[None].to(self.device)).float()
 
     def prepare(self, lm: Landmarks) -> np.ndarray:
-        return preprocess(lm, self.kps, self.normalization, self.num_frames)
+        return preprocess(lm, self.kps, self.normalization, self.num_frames, fill=self.fill)
 
     def predict(self, x: np.ndarray) -> list[float]:
         return self.torch.softmax(self._logits(x)[0], 0).cpu().tolist()

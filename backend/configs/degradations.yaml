@@ -1,6 +1,7 @@
 # Simulated glasses-domain degradations (PRD §8.3), used by asl_ml.degrade.
 # Each condition writes landmarks to landmarks/asl_citizen/<name>/. "clean" (no degradation) is the
-# plain asl_ml.extract output. Ops run in this order: fps -> viewpoint + motion -> resolution -> crf.
+# plain asl_ml.extract output. Ops run in this order: fps -> frame -> viewpoint + motion ->
+# resolution -> crf.
 #
 #   resolution  target short side in px (720 = 720p). Downscale only (INTER_AREA).
 #   fps         target frame rate; frames are subsampled (no-op if the source is slower).
@@ -11,6 +12,8 @@
 #                 pitch_deg [lo, hi]  tilt of the signer plane away from the camera at the bottom
 #                 scale [lo, hi]      zoom (< 1: signer smaller, as with a wide-angle camera)
 #                 shift               max offset of the signer, as a fraction of width/height
+#   frame       output frame shape W:H (9:16 = portrait): each frame is centered on a black canvas
+#               of that shape before the viewpoint warp, so zoom and shift apply to the canvas.
 #   motion      per-frame head-motion jitter: smooth random rotation + translation.
 #                 rotation_deg        std of the rotation (degrees)
 #                 shift               std of the translation (fraction of width/height)
@@ -46,6 +49,7 @@ conditions:
   #   - wearer's eyes ~1.6-1.7 m looking at the signer's hands -> 10-25 deg downward pitch;
   #     natural head motion -> 3 deg / 3% jitter.
   # Known approximation: the output keeps the source's 4:3 landscape shape (the stream is portrait).
+# glasses_like_portrait (below) removes it.
   # Framing checked against one real HSTN clip at a normal signing distance (IMG_9027, author-
   # recorded with the Meta AI app; framing stats only): shoulder width 0.318 of frame height (vs
   # 0.56 in ASL Citizen), nearly centered (0.03 of width), hands in 38% of frames -> zoom 0.45-0.75,
@@ -59,3 +63,15 @@ conditions:
     crf: 34
     viewpoint: {pitch_deg: [10, 25], scale: [0.45, 0.75], shift: 0.08}
     motion: {rotation_deg: 3.0, shift: 0.03, smooth_s: 0.3}
+  # glasses_like in the glasses' portrait 9:16 frame (2026-12-05): the 4:3 clip is centered on a
+  # 9:16 canvas, then warped, then 360 px short side (360x640, the app's Low setting). On the
+  # canvas the shoulders span 0.56 * 480 / 1138 = 0.236 of the height, so zoom 1.06-1.78 gives
+  # glasses_like's 0.25-0.42 of the height (real HSTN clip: 0.318; also 0.57 of the width, as
+  # measured). Landmarks record frame_size, so evaluate can apply aspect=4:3 as the server does.
+  glasses_like_portrait:
+    resolution: 360
+    fps: 15
+    crf: 34
+    viewpoint: {pitch_deg: [10, 25], scale: [1.06, 1.78], shift: 0.08}
+    motion: {rotation_deg: 3.0, shift: 0.03, smooth_s: 0.3}
+    frame: "9:16"

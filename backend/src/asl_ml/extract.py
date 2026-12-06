@@ -54,7 +54,8 @@ def extract_one(args: tuple) -> tuple[str, str | None]:
         if rest:
             frames, fps = rest[0](frames, fps, video.stem)
         lm = holistic.extract(frames, [round(i * 1000 / fps) for i in range(len(frames))])
-        save_npz(out, lm, fps)
+        h, w = frames[0].shape[:2]
+        save_npz(out, lm, fps, frame_size=(w, h))
         return video.name, None
     except Exception as e:  # keep the batch going; report at the end
         return video.name, f"{type(e).__name__}: {e}"

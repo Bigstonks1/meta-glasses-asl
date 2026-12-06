@@ -27,7 +27,7 @@ import yaml
 
 from asl_ml.data import data_root
 from asl_ml.extract import run_batch, select_videos
-from asl_ml.preprocess import CONFIGS_DIR
+from asl_ml.preprocess import CONFIGS_DIR, parse_aspect
 
 DEFAULT_CONFIG = CONFIGS_DIR / "degradations.yaml"
 
@@ -108,6 +108,19 @@ def downscale(frames: list[np.ndarray], short_side: int) -> list[np.ndarray]:
     return [cv2.resize(f, size, interpolation=cv2.INTER_AREA) for f in frames]
 
 
+def pad_to_aspect(frames: list[np.ndarray], aspect: float) -> list[np.ndarray]:
+    """Center each frame on a black canvas of the given width / height (no scaling)."""
+    h, w = frames[0].shape[:2]
+    cw, ch = max(w, round(h * aspect)), max(h, round(w / aspect))
+    top, left = (ch - h) // 2, (cw - w) // 2
+    out = []
+    for f in frames:
+        c = np.zeros((ch, cw, *f.shape[2:]), f.dtype)
+        c[top : top + h, left : left + w] = f
+        out.append(c)
+    return out
+
+
 def viewpoint_homography(w: int, h: int, pitch_deg: float, scale: float, shift: tuple):
     """Tilt the image plane about its horizontal center line by pitch_deg (bottom away from the
     camera, focal length ~0.9 w, i.e. ~60 deg HFOV), then zoom about the center and shift."""
@@ -154,6 +167,7 @@ class Degradation:
     crf: int | None = None
     viewpoint: dict | None = None
     motion: dict | None = None
+    frame: str | None = None
     seed: int = 0
 
     def rng(self, clip_id: str) -> np.random.Generator:
@@ -165,6 +179,8 @@ class Degradation:
         rng = self.rng(clip_id)
         if self.fps:
             frames, fps = subsample_fps(frames, fps, self.fps)
+        if self.frame:
+            frames = pad_to_aspect(frames, parse_aspect(self.frame))
         if self.viewpoint or self.motion:
             h, w = frames[0].shape[:2]
             m = np.tile(np.eye(3), (len(frames), 1, 1))
