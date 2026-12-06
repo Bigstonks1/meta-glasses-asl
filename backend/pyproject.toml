@@ -29,6 +29,11 @@ dev = [
 baselines = [
     "ai-edge-litert>=2.3",
 ]
+# ONNX export and checks for the phone (asl_ml.onnx_export), never needed by the server.
+onnx = [
+    "onnx",
+    "onnxruntime",
+]
 
 # CUDA 12.6 wheels on Windows/Linux (RTX 4060 locally, L40S on HPC); CPU fallback works with them too.
 [tool.uv.sources]

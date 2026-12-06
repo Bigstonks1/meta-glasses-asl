@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import torch
 
 SCORES = ("msp", "margin", "pnorm", "energy")
 PNORM_PS = (1.0, 2.0, 3.0, 4.0, 6.0, 8.0)
@@ -153,6 +152,7 @@ def main(argv=None) -> None:
         read_split,
     )
     from asl_ml.evaluate import parse_condition, predict_logits
+    from asl_ml.model_file import load_model
     from asl_ml.train import pick_device
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
@@ -178,13 +178,20 @@ def main(argv=None) -> None:
     p.add_argument("--artifacts-root", type=Path, default=None)
     p.add_argument("--out", type=Path, default=None, help="default: <artifacts>/eval/<model_id>")
     p.add_argument("--device", default="auto")
+    p.add_argument(
+        "--write-threshold",
+        metavar="SCORE:RULE",
+        help="save that row's tau as config.json confidence_threshold (msp: the server's score)",
+    )
     a = p.parse_args(argv)
+    if a.write_threshold and not a.write_threshold.startswith("msp:"):
+        p.error("--write-threshold: the server scores with msp (msp:pooled or msp:signer_lcb)")
 
     root = data_root(a.data_root)
     device = pick_device(a.device)
     cfg = json.loads((a.model_dir / "config.json").read_text(encoding="utf-8"))
     g2l = gloss_to_label(load_vocab(a.model_dir / "vocab.json"))
-    model = torch.jit.load(str(a.model_dir / "model.pt"), map_location=device).eval()
+    model = load_model(a.model_dir, device)
     out = a.out or artifacts_root(a.artifacts_root) / "eval" / cfg["model_id"]
     out.mkdir(parents=True, exist_ok=True)
 
@@ -239,6 +246,14 @@ def main(argv=None) -> None:
     )
     (out / "selective.md").write_text(render(meta, rows), encoding="utf-8")
     print((out / "selective.md").read_text(encoding="utf-8"))
+    if a.write_threshold:
+        score, rule = a.write_threshold.split(":")
+        (row,) = (r for r in rows if r["score"] == score and r["rule"] == rule)
+        if row["tau"] is None:
+            raise SystemExit(f"{a.write_threshold}: no tau reaches the target on val")
+        cfg["confidence_threshold"] = row["tau"]
+        (a.model_dir / "config.json").write_text(json.dumps(cfg, indent=2) + "\n", "utf-8")
+        print(f"config.json confidence_threshold = {row['tau']:.4f} ({a.write_threshold})")
 
 
 def _scored(cond: tuple, score: str, p: float) -> Scored:
