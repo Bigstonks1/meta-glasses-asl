@@ -31,9 +31,10 @@ import secrets
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -70,8 +71,10 @@ from asl_server.schemas import (
     StreamSessionRequest,
     Vocabulary,
     WindowFinishMeta,
+    WsFinish,
+    WsFramesHeader,
 )
-from asl_server.stream import SessionManager, SessionNotFound, StreamSettings
+from asl_server.stream import SessionManager, SessionNotFound, StreamSettings, WindowSession
 
 log = logging.getLogger("asl_server")
 
@@ -102,9 +105,25 @@ def _error(request: Request, status: int, code: ErrorCode, message: str) -> JSON
     return JSONResponse(body, status_code=status)
 
 
-def _json(model, status_code: int = 200) -> JSONResponse:
+@dataclass(frozen=True)
+class Call:
+    """One HTTP request or WebSocket message: its server request id and path, for the logs."""
+
+    request_id: str
+    path: str
+
+
+def _call(request: Request) -> Call:
+    return Call(request.state.request_id, request.url.path)
+
+
+def _dump(model) -> dict:
     # Optional fields are omitted rather than sent as null (the contract doesn't allow null).
-    return JSONResponse(model.model_dump(mode="json", exclude_none=True), status_code=status_code)
+    return model.model_dump(mode="json", exclude_none=True)
+
+
+def _json(model, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(_dump(model), status_code=status_code)
 
 
 def _size(source_resolution: list[int] | None) -> tuple[int, int] | None:
@@ -307,7 +326,7 @@ def create_app(
             )
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
-        response = _finish(request, result, meta.client_request_id)
+        response = _json(_result(_call(request), result, meta.client_request_id))
         if meta.store_landmarks:
             if store is None:
                 log.warning("store_landmarks requested but ASL_LANDMARK_STORE is unset: not stored")
@@ -323,7 +342,7 @@ def create_app(
                     client_request_id=meta.client_request_id,
                     hands_detected_ratio=result.hands_detected_ratio,
                 )
-        show(request, trace, result, timestamps, meta.source, meta.fps)
+        show(_call(request), trace, result, timestamps, meta.source, meta.fps)
         return response
 
     @app.post("/v1/recognize/landmarks", response_model=RecognitionResult)
@@ -333,9 +352,10 @@ def create_app(
             raise APIError(413, "payload_too_large", f"At most {MAX_LANDMARK_FRAMES} frames")
         size = _size(body.source_resolution)
         result, trace = svc.recognize_landmarks(body.frames, body.top_k, size)
-        response = _finish(request, result, body.client_request_id)
+        call = _call(request)
+        response = _json(_result(call, result, body.client_request_id))
         timestamps = [f.t_ms for f in body.frames]
-        show(request, trace, result, timestamps, body.source, body.fps)
+        show(call, trace, result, timestamps, body.source, body.fps)
         return response
 
     @app.post("/v1/telemetry/latency", status_code=204)
@@ -357,10 +377,10 @@ def create_app(
     def session_not_found(e: SessionNotFound) -> APIError:
         return APIError(404, "session_not_found", "Unknown session, or it ended or timed out")
 
-    def _chunk_result(request, session_id, outcome, seq=None, client_request_id=None):
+    def _chunk_result(call: Call, session_id, outcome, seq=None, client_request_id=None):
         result = StreamChunkResult(
             session_id=session_id,
-            request_id=request.state.request_id,
+            request_id=call.request_id,
             client_request_id=client_request_id,
             seq=seq,
             segments=outcome.segments,
@@ -369,7 +389,7 @@ def create_app(
             model_id=service.artifact.info.model_id,
             timings=outcome.timings,
         )
-        _log_timings(request, client_request_id, "stream", result.timings)
+        _log_timings(call, client_request_id, "stream", result.timings)
         log.info(
             "stream %s seq=%s segments=%s signing=%s timings=%s",
             session_id,
@@ -378,7 +398,7 @@ def create_app(
             result.signing,
             result.timings.model_dump(exclude_none=True),
         )
-        return _json(result)
+        return result
 
     @app.post("/v1/sessions", response_model=StreamSession, status_code=201)
     def create_stream_session(body: StreamSessionRequest):
@@ -418,7 +438,9 @@ def create_app(
             )
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
-        return _chunk_result(request, session_id, outcome, meta.seq, meta.client_request_id)
+        return _json(
+            _chunk_result(_call(request), session_id, outcome, meta.seq, meta.client_request_id)
+        )
 
     @app.post("/v1/sessions/{session_id}/recognize", response_model=RecognitionResult)
     async def finish_window_session(request: Request, session_id: str):
@@ -436,27 +458,128 @@ def create_app(
             raise session_not_found(e) from e
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
-        response = _finish(request, out.result, meta.client_request_id)
+        call = _call(request)
+        result = _result(call, out.result, meta.client_request_id)
+        await _after_window(call, out, meta.fps, meta.client_request_id)
+        return _json(result)
+
+    @app.websocket("/v1/sessions/{session_id}/ws")
+    async def session_socket(ws: WebSocket, session_id: str):
+        """One session over a WebSocket (contract x-websocket): same results as the HTTP routes."""
+        await ws.accept()
+        path = f"/v1/sessions/{session_id}/ws"
+
+        async def reject(code: ErrorCode, message: str, close: int | None = None) -> None:
+            await ws.send_json({"type": "error", "code": code, "message": message})
+            if close is not None:
+                await ws.close(close)
+
+        if api_key and not secrets.compare_digest(ws.headers.get("x-api-key", ""), api_key):
+            return await reject("unauthorized", "Missing or invalid X-API-Key", 1008)
+        if sessions is None:
+            return await reject("model_not_loaded", "No model loaded (set ASL_MODEL_DIR)", 1011)
+        try:
+            session = sessions.get(session_id)
+        except SessionNotFound:
+            return await reject(
+                "session_not_found", "Unknown session, or it ended or timed out", 1008
+            )
+
+        async def receive() -> str | bytes:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(msg.get("code", 1000))
+            return msg["text"] if msg.get("text") is not None else msg["bytes"]
+
+        ended = False
+        try:
+            while True:
+                raw = await receive()
+                call = Call(uuid.uuid4().hex, path)
+                kind = None
+                try:
+                    if isinstance(raw, bytes):
+                        raise ValueError("Expected a JSON message, got binary data")
+                    msg = json.loads(raw)
+                    kind = msg.get("type") if isinstance(msg, dict) else None
+                    if kind == "frames":
+                        h = WsFramesHeader.model_validate(msg)
+                        if h.count > sessions.settings.max_chunk_frames:
+                            await reject(
+                                "payload_too_large",
+                                f"At most {sessions.settings.max_chunk_frames} frames",
+                            )
+                            continue
+                        if h.count != len(h.frame_timestamps_ms):
+                            raise ValueError("frame_timestamps_ms length != count")
+                        blobs = [await receive() for _ in range(h.count)]
+                        if not all(isinstance(b, bytes) for b in blobs):
+                            raise ValueError("Expected one binary JPEG message per frame")
+                        outcome = await run_in_threadpool(
+                            sessions.process_chunk, session, h.seq, blobs, h.frame_timestamps_ms
+                        )
+                        r = _chunk_result(call, session_id, outcome, h.seq, h.client_request_id)
+                        await ws.send_json({"type": "chunk_result", **_dump(r)})
+                    elif kind == "finish":
+                        f = WsFinish.model_validate(msg)
+                        ended = True
+                        if isinstance(session, WindowSession):
+                            out = await run_in_threadpool(
+                                sessions.finish, session_id, f.seq, [], []
+                            )
+                            result = _result(call, out.result, f.client_request_id)
+                            await _after_window(call, out, session.request.fps, f.client_request_id)
+                            await ws.send_json({"type": "result", **_dump(result)})
+                        else:
+                            r = _chunk_result(call, session_id, sessions.end(session_id))
+                            await ws.send_json({"type": "ended", **_dump(r)})
+                        await ws.close(1000)
+                        return
+                    elif kind == "landmarks":
+                        await reject("not_implemented", "Device landmarks over the socket: not yet")
+                    else:
+                        raise ValueError("type must be frames, landmarks or finish")
+                except (json.JSONDecodeError, ValidationError, ValueError) as e:
+                    # A failed finish has already ended the session (as on the HTTP route).
+                    await reject("bad_request", str(e), 1000 if kind == "finish" else None)
+                    if kind == "finish":
+                        return
+        except SessionNotFound:
+            ended = True
+            await reject("session_not_found", "Unknown session, or it ended or timed out", 1008)
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            log.exception("session socket %s failed", session_id)
+            await reject("internal", "Internal server error", 1011)
+        finally:
+            if not ended:
+                try:
+                    sessions.end(session_id)
+                except SessionNotFound:
+                    pass
+
+    async def _after_window(call: Call, out, fps: float, client_request_id: str | None) -> None:
+        """Stores a finished window's landmarks if asked, and shows it in the debug viewer."""
         if out.request.store_landmarks:
             if store is None:
                 log.warning("store_landmarks requested but ASL_LANDMARK_STORE is unset: not stored")
             else:
                 await run_in_threadpool(
                     store.save,
-                    request_id=request.state.request_id,
+                    request_id=call.request_id,
                     lm=out.landmarks,
-                    fps=meta.fps,
+                    fps=fps,
                     frame_size=out.frame_size,
                     source=out.request.source,
                     session_id=out.request.client_session_id,
-                    client_request_id=meta.client_request_id,
+                    client_request_id=client_request_id,
                     hands_detected_ratio=out.result.hands_detected_ratio,
                 )
         if debug_viewer is not None and (out.images or out.device):
             trace = Trace(out.images, out.landmarks, out.model_input)
             timestamps = [int(t) for t in out.landmarks.t_ms]
-            show(request, trace, out.result, timestamps, out.request.source, meta.fps)
-        return response
+            show(call, trace, out.result, timestamps, out.request.source, fps)
 
     @app.delete("/v1/sessions/{session_id}", response_model=StreamChunkResult)
     def end_stream_session(request: Request, session_id: str):
@@ -466,7 +589,7 @@ def create_app(
         except SessionNotFound as e:
             raise session_not_found(e) from e
         log.info("stream session %s ended", session_id)
-        return _chunk_result(request, session_id, outcome)
+        return _json(_chunk_result(_call(request), session_id, outcome))
 
     @app.post("/v1/sessions/{session_id}/landmarks", response_model=StreamChunkResult)
     async def post_stream_landmarks(request: Request, session_id: str, body: StreamLandmarksChunk):
@@ -485,7 +608,9 @@ def create_app(
             outcome = await run_in_threadpool(mgr.process_landmarks, session, body.seq, lm, size)
         except ValueError as e:
             raise APIError(400, "bad_request", str(e)) from e
-        return _chunk_result(request, session_id, outcome, body.seq, body.client_request_id)
+        return _json(
+            _chunk_result(_call(request), session_id, outcome, body.seq, body.client_request_id)
+        )
 
     @app.post("/v1/debug/compare", response_model=DebugCompareResult)
     async def debug_compare_landmarks(request: Request):
@@ -524,14 +649,16 @@ def create_app(
             server.speak_text,
             device.speak_text,
         )
-        show(request, trace, server, timestamps, meta.source, meta.fps, device_trace.landmarks)
+        show(
+            _call(request), trace, server, timestamps, meta.source, meta.fps, device_trace.landmarks
+        )
         return _json(result)
 
     @app.post("/v1/sentence")
     def compose_sentence():
         raise APIError(501, "not_implemented", "Sentence composition is a stretch goal")
 
-    def show(request, trace, result, timestamps_ms, source, fps, device_landmarks=None) -> None:
+    def show(call: Call, trace, result, timestamps_ms, source, fps, device_landmarks=None) -> None:
         """Hands one recognition to the debug viewer, if it is on (non-blocking)."""
         if debug_viewer is None:
             return
@@ -539,7 +666,7 @@ def create_app(
         debug_viewer.submit(
             DebugPayload(
                 trace=trace,
-                result=result.model_copy(update={"request_id": request.state.request_id}),
+                result=result.model_copy(update={"request_id": call.request_id}),
                 timestamps_ms=timestamps_ms,
                 source=source,
                 fps=fps,
@@ -549,12 +676,12 @@ def create_app(
             )
         )
 
-    def _log_timings(request: Request, client_request_id: str | None, status: str, timings):
+    def _log_timings(call: Call, client_request_id: str | None, status: str, timings):
         record = {
-            "request_id": request.state.request_id,
+            "request_id": call.request_id,
             "client_request_id": client_request_id,
             "ts_ms_epoch": round(time.time() * 1000),
-            "path": request.url.path,
+            "path": call.path,
             "status": status,
             "model_id": service.artifact.info.model_id if service else None,
             **timings.model_dump(exclude_none=True),
@@ -564,18 +691,18 @@ def create_app(
             with timings_log.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record) + "\n")
 
-    def _finish(request: Request, result: RecognitionResult, client_request_id: str | None):
+    def _result(call: Call, result: RecognitionResult, client_request_id: str | None):
         result = result.model_copy(
-            update={"request_id": request.state.request_id, "client_request_id": client_request_id}
+            update={"request_id": call.request_id, "client_request_id": client_request_id}
         )
-        _log_timings(request, client_request_id, result.status, result.timings)
+        _log_timings(call, client_request_id, result.status, result.timings)
         log.info(
             "recognize %s status=%s timings=%s",
             result.request_id,
             result.status,
             result.timings.model_dump(exclude_none=True),
         )
-        return _json(result)
+        return result
 
     return app
 

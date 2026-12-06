@@ -218,6 +218,22 @@ class DebugCompareResult(BaseModel):
     client_result: ClientResult | None = None
 
 
+class WsFramesHeader(BaseModel):
+    type: Literal["frames"]
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+    fps: Fps
+    frame_timestamps_ms: list[Annotated[int, Field(ge=0)]]
+    count: int = Field(ge=1)  # maximum (max_chunk_frames) checked in the handler
+    source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
+
+
+class WsFinish(BaseModel):
+    type: Literal["finish"]
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+
+
 class WindowFinishMeta(BaseModel):
     seq: int = Field(ge=0)
     client_request_id: str | None = None
