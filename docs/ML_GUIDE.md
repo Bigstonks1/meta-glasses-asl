@@ -136,6 +136,20 @@ correctly proportioned with it on. Glasses results are reported **with and witho
 `glasses_like` and the vidaug training kept landscape geometry, so the simulated gap above
 understates the real one.
 
+**Portrait condition and aspect-aware training (2026-12-05, [results/aspect_train/](results/aspect_train/)).**
+`glasses_like_portrait` pads frames to 9:16 before the glasses-like warp. Test top-1:
+
+| Model | portrait, no correction | portrait, `aspect=4:3` |
+|---|---:|---:|
+| `transformer-hpl-vidaug-v1` | 40.9 | **77.2** |
+| `transformer-hpl-vidaug-portrait-v1` (portrait clips in training) | 44.1 | 77.1 |
+| `transformer-hpl-vidaug-aspect-v1` (+ random shape and 3D view) | 57.7 | 71.3 |
+
+The server's correction is what matters; training on portrait clips adds nothing once it is on,
+and shape/view augmentation costs 4–6 points. A τ chosen on clean + glasses-like val sets
+(vidaug-v1, MSP, signer-robust: 0.9530) holds 95% precision on every test condition the server
+sees.
+
 ## Rules that matter for ML work
 
 From AGENTS.md; these are not optional:
@@ -178,11 +192,8 @@ server.
 
 ## Backlog (rough priority; discuss before starting the big ones)
 
-1. **Aspect-correct training.** Apply `correct_aspect` in training and evaluation too (frame sizes
-   per clip are cached by `aspect_eval` in `$ASL_ARTIFACTS_ROOT/eval/frame_sizes.csv`), add a
-   portrait variant of `glasses_like` in `degradations.yaml`, and consider random-aspect
-   augmentation so the model stops depending on frame shape. Retrain vidaug; compare on val, report
-   on test.
+1. ~~**Aspect-correct training.**~~ Done 2026-12-05 ([results/aspect_train/](results/aspect_train/)):
+   no gain while the server corrects the frame shape.
 2. **Which model to serve.** vidaug beats v1 everywhere; the fine-tuned Kaggle-ISLR-1st
    architecture beats both. Decide (with the author) and export it as a servable artifact.
 3. **Glasses test set evaluation.** Recording and scoring are built
