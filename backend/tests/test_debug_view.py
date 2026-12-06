@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 from fastapi.testclient import TestClient
-from helpers import FIXTURE_MODEL, frames_files, meta_part
+from helpers import FIXTURE_MODEL, frames_files, meta_part, stream_chunk
 
 from asl_server import debug_view
 from asl_server.debug_view import DebugViewer
@@ -221,3 +221,21 @@ def test_nothing_written_to_disk(tmp_path, monkeypatch):
     time.sleep(0.2)  # let the viewer render a few frames
     assert os.listdir(work) == [] and os.listdir(tmp) == []
     assert sorted(os.listdir(logs)) == ["server_timings.jsonl"]  # pre-existing, no frame data
+
+
+def test_a_push_window_reaches_the_viewer(tmp_path):
+    viewer = RecordingViewer()
+    c = app(tmp_path, debug_viewer=viewer)
+    colors = [(100 + 5 * i,) * 3 for i in range(12)]
+    sid = c.post("/v1/sessions", json={"source": "mock", "fps": 15, "mode": "window"}).json()[
+        "session_id"
+    ]
+    c.post(f"/v1/sessions/{sid}/frames", files=stream_chunk(0, colors[:6], 0))
+
+    body = c.post(f"/v1/sessions/{sid}/recognize", files=stream_chunk(1, colors[6:], 6 * 66)).json()
+
+    ((p, _),) = viewer.payloads
+    assert len(p.trace.images) == len(p.trace.landmarks) == len(p.timestamps_ms) == 12
+    assert p.trace.model_input is not None
+    assert p.result.request_id == body["request_id"]
+    assert p.source == "mock" and p.fps == 15

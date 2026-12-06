@@ -12,7 +12,7 @@ Env:
   ASL_CORS_ORIGINS   comma-separated browser origins allowed by CORS (default: Expo web dev on
                      localhost/127.0.0.1:8091). "*" allows any origin; empty disables CORS.
   ASL_DEBUG_VIEW     1 -> dev-only OpenCV window showing what the model received for the latest
-                     frames request (asl_server.debug_view). In memory only. Off by default.
+                     push recognition (asl_server.debug_view). In memory only. Off by default.
   ASL_ASPECT_REF     frame shape the model was trained on, e.g. 4:3 (ASL Citizen: 99.6% of
                      train clips are 640x480). If set, /v1/recognize/frames rescales landmark y
                      so frames of any shape match it (asl_ml.preprocess.correct_aspect).
@@ -47,7 +47,7 @@ from asl_ml.preprocess import parse_aspect
 from asl_server import API_VERSION
 from asl_server.artifact import load_artifact
 from asl_server.debug_view import DebugPayload, DebugViewer
-from asl_server.inference import EXTRACTORS, RecognitionService, load_classifier
+from asl_server.inference import EXTRACTORS, RecognitionService, Trace, load_classifier
 from asl_server.landmark_store import LandmarkStore
 from asl_server.schemas import (
     ErrorCode,
@@ -444,6 +444,19 @@ def create_app(
                     client_request_id=meta.client_request_id,
                     hands_detected_ratio=out.result.hands_detected_ratio,
                 )
+        if debug_viewer is not None and out.images:
+            svc = require_model()
+            debug_viewer.submit(
+                DebugPayload(
+                    trace=Trace(out.images, out.landmarks, out.model_input),
+                    result=out.result.model_copy(update={"request_id": request.state.request_id}),
+                    timestamps_ms=[int(t) for t in out.landmarks.t_ms],
+                    source=out.request.source,
+                    fps=meta.fps,
+                    keypoint_indices=svc.classifier.kps.indices,
+                    confidence_threshold=svc.artifact.info.confidence_threshold,
+                )
+            )
         return response
 
     @app.delete("/v1/sessions/{session_id}", response_model=StreamChunkResult)
