@@ -43,22 +43,29 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
 
+from asl_ml.landmarks import from_frames
 from asl_ml.preprocess import parse_aspect
 from asl_server import API_VERSION
 from asl_server.artifact import load_artifact
+from asl_server.compare import compare
 from asl_server.debug_view import DebugPayload, DebugViewer
 from asl_server.inference import EXTRACTORS, RecognitionService, Trace, load_classifier
 from asl_server.landmark_store import LandmarkStore
 from asl_server.schemas import (
+    DebugCompareMeta,
+    DebugCompareResult,
     ErrorCode,
     FramesMeta,
+    HandsRatio,
     Health,
     LandmarksRequest,
     LatencyReport,
     ModelInfo,
+    PartDistance,
     RecognitionResult,
     StreamChunkMeta,
     StreamChunkResult,
+    StreamLandmarksChunk,
     StreamSession,
     StreamSessionRequest,
     Vocabulary,
@@ -70,6 +77,7 @@ log = logging.getLogger("asl_server")
 
 MIN_FRAMES = 8
 MAX_FRAMES = 90
+TOP_K = 3  # contract default
 MAX_LANDMARK_FRAMES = 300
 MAX_BODY_BYTES = 32 * 1024 * 1024
 # Starlette spools uploads > spool_max_size to a temp file. Raise it to the body cap so
@@ -97,6 +105,13 @@ def _error(request: Request, status: int, code: ErrorCode, message: str) -> JSON
 def _json(model, status_code: int = 200) -> JSONResponse:
     # Optional fields are omitted rather than sent as null (the contract doesn't allow null).
     return JSONResponse(model.model_dump(mode="json", exclude_none=True), status_code=status_code)
+
+
+def _size(source_resolution: list[int] | None) -> tuple[int, int] | None:
+    if not source_resolution:
+        return None
+    w, h = source_resolution
+    return w, h
 
 
 def _validation_message(errors) -> str:
@@ -308,18 +323,7 @@ def create_app(
                     client_request_id=meta.client_request_id,
                     hands_detected_ratio=result.hands_detected_ratio,
                 )
-        if debug_viewer is not None:
-            debug_viewer.submit(
-                DebugPayload(
-                    trace=trace,
-                    result=result.model_copy(update={"request_id": request.state.request_id}),
-                    timestamps_ms=timestamps,
-                    source=meta.source,
-                    fps=meta.fps,
-                    keypoint_indices=svc.classifier.kps.indices,
-                    confidence_threshold=svc.artifact.info.confidence_threshold,
-                )
-            )
+        show(request, trace, result, timestamps, meta.source, meta.fps)
         return response
 
     @app.post("/v1/recognize/landmarks", response_model=RecognitionResult)
@@ -327,12 +331,12 @@ def create_app(
         svc = require_model()
         if len(body.frames) > MAX_LANDMARK_FRAMES:
             raise APIError(413, "payload_too_large", f"At most {MAX_LANDMARK_FRAMES} frames")
-        size = None
-        if body.source_resolution:
-            w, h = body.source_resolution
-            size = (w, h)
-        result = svc.recognize_landmarks(body.frames, body.top_k, size)
-        return _finish(request, result, body.client_request_id)
+        size = _size(body.source_resolution)
+        result, trace = svc.recognize_landmarks(body.frames, body.top_k, size)
+        response = _finish(request, result, body.client_request_id)
+        timestamps = [f.t_ms for f in body.frames]
+        show(request, trace, result, timestamps, body.source, body.fps)
+        return response
 
     @app.post("/v1/telemetry/latency", status_code=204)
     def report_latency(report: LatencyReport):
@@ -448,19 +452,10 @@ def create_app(
                     client_request_id=meta.client_request_id,
                     hands_detected_ratio=out.result.hands_detected_ratio,
                 )
-        if debug_viewer is not None and out.images:
-            svc = require_model()
-            debug_viewer.submit(
-                DebugPayload(
-                    trace=Trace(out.images, out.landmarks, out.model_input),
-                    result=out.result.model_copy(update={"request_id": request.state.request_id}),
-                    timestamps_ms=[int(t) for t in out.landmarks.t_ms],
-                    source=out.request.source,
-                    fps=meta.fps,
-                    keypoint_indices=svc.classifier.kps.indices,
-                    confidence_threshold=svc.artifact.info.confidence_threshold,
-                )
-            )
+        if debug_viewer is not None and (out.images or out.device):
+            trace = Trace(out.images, out.landmarks, out.model_input)
+            timestamps = [int(t) for t in out.landmarks.t_ms]
+            show(request, trace, out.result, timestamps, out.request.source, meta.fps)
         return response
 
     @app.delete("/v1/sessions/{session_id}", response_model=StreamChunkResult)
@@ -473,17 +468,86 @@ def create_app(
         log.info("stream session %s ended", session_id)
         return _chunk_result(request, session_id, outcome)
 
-    @app.post("/v1/sessions/{session_id}/landmarks")
-    def post_stream_landmarks(session_id: str):
-        raise APIError(501, "not_implemented", "On-device landmark chunks are a stretch goal")
+    @app.post("/v1/sessions/{session_id}/landmarks", response_model=StreamChunkResult)
+    async def post_stream_landmarks(request: Request, session_id: str, body: StreamLandmarksChunk):
+        mgr = require_sessions()
+        try:
+            session = mgr.get(session_id)
+        except SessionNotFound as e:
+            raise session_not_found(e) from e
+        if len(body.frames) > mgr.settings.max_chunk_frames:
+            raise APIError(
+                413, "payload_too_large", f"At most {mgr.settings.max_chunk_frames} frames"
+            )
+        lm = from_frames(body.frames)
+        size = _size(body.source_resolution)
+        try:
+            outcome = await run_in_threadpool(mgr.process_landmarks, session, body.seq, lm, size)
+        except ValueError as e:
+            raise APIError(400, "bad_request", str(e)) from e
+        return _chunk_result(request, session_id, outcome, body.seq, body.client_request_id)
 
-    @app.post("/v1/debug/compare")
-    def debug_compare_landmarks():
-        raise APIError(501, "not_implemented", "Landmark comparison is a stretch goal")
+    @app.post("/v1/debug/compare", response_model=DebugCompareResult)
+    async def debug_compare_landmarks(request: Request):
+        svc = require_model()
+        meta, blobs = await _read_frames_form(request, DebugCompareMeta, MIN_FRAMES, MAX_FRAMES)
+        if len(meta.client_landmarks) != len(blobs):
+            raise APIError(400, "bad_request", "client_landmarks length != number of frames")
+        timestamps = [f.t_ms for f in meta.client_landmarks]
+        try:
+            server, trace = await run_in_threadpool(svc.recognize_frames, blobs, timestamps, TOP_K)
+        except ValueError as e:
+            raise APIError(400, "bad_request", str(e)) from e
+        size = _size(meta.source_resolution) or trace.images[0].size
+        device, device_trace = svc.recognize_landmarks(meta.client_landmarks, TOP_K, size)
+        c = compare(trace.landmarks, device_trace.landmarks)
+        rid = request.state.request_id
+        result = DebugCompareResult(
+            request_id=rid,
+            client_request_id=meta.client_request_id,
+            frames=len(blobs),
+            distance=PartDistance(**c.distance),
+            hand_agreement=c.hand_agreement,
+            hands_detected_ratio=HandsRatio(
+                server=c.hands_ratio_server, client=c.hands_ratio_device
+            ),
+            server=server.model_copy(update={"request_id": rid}),
+            from_client_landmarks=device.model_copy(update={"request_id": rid}),
+            client_result=meta.client_result,
+        )
+        log.info(
+            "compare %s landmarker=%s distance=%s hand_agreement=%.2f server=%s device=%s",
+            rid,
+            meta.client_landmarker,
+            c.distance,
+            c.hand_agreement,
+            server.speak_text,
+            device.speak_text,
+        )
+        show(request, trace, server, timestamps, meta.source, meta.fps, device_trace.landmarks)
+        return _json(result)
 
     @app.post("/v1/sentence")
     def compose_sentence():
         raise APIError(501, "not_implemented", "Sentence composition is a stretch goal")
+
+    def show(request, trace, result, timestamps_ms, source, fps, device_landmarks=None) -> None:
+        """Hands one recognition to the debug viewer, if it is on (non-blocking)."""
+        if debug_viewer is None:
+            return
+        svc = require_model()
+        debug_viewer.submit(
+            DebugPayload(
+                trace=trace,
+                result=result.model_copy(update={"request_id": request.state.request_id}),
+                timestamps_ms=timestamps_ms,
+                source=source,
+                fps=fps,
+                keypoint_indices=svc.classifier.kps.indices,
+                confidence_threshold=svc.artifact.info.confidence_threshold,
+                device_landmarks=device_landmarks,
+            )
+        )
 
     def _log_timings(request: Request, client_request_id: str | None, status: str, timings):
         record = {

@@ -35,7 +35,7 @@ class LandmarkStore:
         request_id: str,
         lm: Landmarks,
         fps: float,
-        frame_size: tuple[int, int],
+        frame_size: tuple[int, int] | None,
         source: str,
         session_id: str | None,
         client_request_id: str | None,

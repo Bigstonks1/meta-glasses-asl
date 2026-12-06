@@ -4,6 +4,9 @@ import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, Vie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
+import { describeComparison } from '../../ondevice/deviceRecognition';
+import { LandmarkOverlay, LandmarkPanel } from '../../ondevice/LandmarkOverlay';
+import { useLastComparison } from '../../ondevice/latestDetection';
 import { createSource } from '../../sources';
 import { SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
@@ -11,8 +14,8 @@ import { useFadeIn } from '../../ui/useFadeIn';
 import { useNow } from '../../ui/useNow';
 import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
-import type { Settings } from '../settings/settings';
-import { AlwaysListening, AlwaysToggle, stopNotice } from '../stream/AlwaysListeningView';
+import type { Inference, Settings } from '../settings/settings';
+import { AlwaysListening, AlwaysToggle, stopNotice, whereFramesGo } from '../stream/AlwaysListeningView';
 import { useAlwaysListening } from '../stream/useAlwaysListening';
 import { CameraPreview } from './CameraPreview';
 import { GlassesPreview } from './GlassesPreview';
@@ -48,13 +51,17 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
     network: settings.network,
     maxWindowMs: settings.windowMs,
     storeLandmarks: settings.storeLandmarks,
+    inference: settings.inference,
+    debugCompare: settings.debugCompare,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
     },
   });
   // Always-on listening (FR12): off on every launch; push-to-recognize is disabled while it is on.
-  const always = useAlwaysListening(client, getSource, sessionId, settings.network);
+  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference);
+  const overlay = settings.inference === 'device_landmarks' && settings.landmarkOverlay && Platform.OS !== 'web';
+  const comparison = useLastComparison();
   const streamOn = always.on;
   const [signerOpen, setSignerOpen] = useState(false);
   const pushLive = state.phase === 'capturing';
@@ -116,12 +123,22 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
 
       <ScrollView contentContainerStyle={styles.body}>
         {settings.storeLandmarks ? <RecordingBanner /> : null}
-        {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
-        {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
+        {settings.source === 'phone_camera' && Platform.OS !== 'web' ? (
+          <CameraPreview cameraRef={cameraRef}>{overlay ? <LandmarkOverlay /> : null}</CameraPreview>
+        ) : null}
+        {settings.source === 'glasses' && Platform.OS !== 'web' ? (
+          <GlassesPreview>{overlay ? <LandmarkOverlay /> : null}</GlassesPreview>
+        ) : null}
+        {settings.source === 'mock' && overlay ? <LandmarkPanel /> : null}
         {streamOn ? (
-          <AlwaysListening state={always.state} />
+          <AlwaysListening state={always.state} inference={settings.inference} />
         ) : state.phase === 'capturing' ? (
-          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
+          <Capturing
+            startedAt={state.startedAt}
+            windowMs={settings.windowMs}
+            saving={settings.storeLandmarks}
+            inference={settings.inference}
+          />
         ) : state.phase === 'sending' ? (
           <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
         ) : state.phase === 'error' ? (
@@ -147,6 +164,11 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
             hero="Ready"
           />
         )}
+        {settings.inference === 'device_landmarks' && settings.debugCompare && comparison ? (
+          <Text testID="compare-line" style={styles.debug}>
+            {describeComparison(comparison)}
+          </Text>
+        ) : null}
       </ScrollView>
 
       <View style={styles.footer}>
@@ -228,10 +250,12 @@ export function Capturing({
   startedAt,
   windowMs = MAX_WINDOW_MS,
   saving = false,
+  inference = 'server',
 }: {
   startedAt?: number;
   windowMs?: number;
   saving?: boolean;
+  inference?: Inference;
 }) {
   const reduceMotion = useReduceMotion();
   const now = useNow(100);
@@ -242,8 +266,8 @@ export function Capturing({
     <View style={styles.heroBlock} testID="recognizing" accessibilityLiveRegion="assertive">
       <Text style={[styles.lead, styles.onLive]}>
         {saving
-          ? 'The camera is on. Frames go to your laptop and are not saved; their landmarks are saved for the test set.'
-          : 'The camera is on. Frames go to your laptop and are not saved.'}
+          ? `The camera is on. ${whereFramesGo(inference)} Their landmarks are saved for the test set.`
+          : `The camera is on. ${whereFramesGo(inference)}`}
       </Text>
       <Text style={[styles.hero, styles.onLive]}>Recognizing</Text>
       <Text style={[styles.lead, styles.onLive]}>

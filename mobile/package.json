@@ -48,7 +48,9 @@
     "gen:api": "npx --yes openapi-typescript@7.13.0 ../contracts/openapi.yaml -o src/api/schema.d.ts",
     "mock:api": "node scripts/mock-api.mjs 4010",
     "make:mock-frames": "python scripts/make_mock_frames.py",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package && node scripts/fetch-models.mjs",
+    "fetch:models": "node scripts/fetch-models.mjs",
+    "eas-build-post-install": "node scripts/fetch-models.mjs"
   },
   "private": true,
   "jest": {

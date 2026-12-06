@@ -1,12 +1,21 @@
 import type { MockSet } from '../../sources/mock';
 import type { FrameSourceKind, GlassesResolution } from '../../sources/types';
-import { normalizeServerUrl, type Settings, validateServerUrl } from './settings';
+import { type Inference, normalizeServerUrl, type Settings, validateServerUrl } from './settings';
 import type { ConnectionCheck } from './testConnection';
 
 /** The fields the screen edits; the rest of Settings is kept as it was. */
 export type Draft = Pick<
   Settings,
-  'serverUrl' | 'apiKey' | 'source' | 'mockSet' | 'glassesResolution' | 'windowMs' | 'storeLandmarks'
+  | 'serverUrl'
+  | 'apiKey'
+  | 'source'
+  | 'mockSet'
+  | 'glassesResolution'
+  | 'windowMs'
+  | 'storeLandmarks'
+  | 'inference'
+  | 'landmarkOverlay'
+  | 'debugCompare'
 >;
 
 export type CheckState = { status: 'idle' } | { status: 'checking'; id: number } | { status: 'done'; result: ConnectionCheck };
@@ -21,6 +30,9 @@ export type SettingsEvent =
   | { type: 'resolution-picked'; value: GlassesResolution }
   | { type: 'window-picked'; value: number }
   | { type: 'recording-picked'; value: boolean }
+  | { type: 'inference-picked'; value: Inference }
+  | { type: 'overlay-picked'; value: boolean }
+  | { type: 'compare-picked'; value: boolean }
   | { type: 'save-pressed' }
   | { type: 'check-pressed' }
   | { type: 'check-finished'; id: number; result: ConnectionCheck };
@@ -31,9 +43,21 @@ export type SettingsEffect =
 
 export function initialSettingsState(initial: Settings, available: readonly FrameSourceKind[]): SettingsState {
   const { serverUrl, apiKey, mockSet, glassesResolution, windowMs, storeLandmarks } = initial;
+  const { inference, landmarkOverlay, debugCompare } = initial;
   const source = available.includes(initial.source) ? initial.source : (available[0] ?? initial.source);
   return {
-    draft: { serverUrl, apiKey, source, mockSet, glassesResolution, windowMs, storeLandmarks },
+    draft: {
+      serverUrl,
+      apiKey,
+      source,
+      mockSet,
+      glassesResolution,
+      windowMs,
+      storeLandmarks,
+      inference,
+      landmarkOverlay,
+      debugCompare,
+    },
     urlError: null,
     check: { status: 'idle' },
     nextCheckId: 1,
@@ -61,6 +85,12 @@ export function settingsReducer(s: SettingsState, event: SettingsEvent): [Settin
       return edit(s, { windowMs: event.value });
     case 'recording-picked':
       return edit(s, { storeLandmarks: event.value });
+    case 'inference-picked':
+      return edit(s, { inference: event.value });
+    case 'overlay-picked':
+      return edit(s, { landmarkOverlay: event.value });
+    case 'compare-picked':
+      return edit(s, { debugCompare: event.value });
     case 'save-pressed': {
       const urlError = validateServerUrl(s.draft.serverUrl);
       if (urlError) return [{ ...s, urlError }, []];

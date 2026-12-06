@@ -69,13 +69,14 @@ def _draw(img, pts, conns, color, w, h, radius=3):
         cv2.circle(img, px(p), radius, color, -1, cv2.LINE_AA)
 
 
-def render(frame, xyz_t, conns, w, h):
+def render(frame, xyz_t, conns, w, h, color=None):
+    """Draws one frame's skeleton; `color` (BGR) draws every part in that one color."""
     hand_c, pose_c, lip_c, _ = conns
     upper = [(a, b) for a, b in pose_c if a <= 24 and b <= 24]  # skip legs
-    _draw(frame, xyz_t[part_slice("pose")], upper, COLORS["pose"], w, h, 2)
-    _draw(frame, xyz_t[part_slice("face")], lip_c, COLORS["lips"], w, h, 1)
-    _draw(frame, xyz_t[part_slice("left_hand")], hand_c, COLORS["left_hand"], w, h)
-    _draw(frame, xyz_t[part_slice("right_hand")], hand_c, COLORS["right_hand"], w, h)
+    _draw(frame, xyz_t[part_slice("pose")], upper, color or COLORS["pose"], w, h, 2)
+    _draw(frame, xyz_t[part_slice("face")], lip_c, color or COLORS["lips"], w, h, 1)
+    _draw(frame, xyz_t[part_slice("left_hand")], hand_c, color or COLORS["left_hand"], w, h)
+    _draw(frame, xyz_t[part_slice("right_hand")], hand_c, color or COLORS["right_hand"], w, h)
     return frame
 
 
