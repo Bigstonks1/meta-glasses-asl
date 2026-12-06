@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
 import type { LatencyReport } from '../../api/client';
+import type { ClassifierVariant } from '../../ondevice/classifier/phoneClassifier';
 import type { MockSet } from '../../sources/mock';
 import type { FrameSourceKind, GlassesResolution } from '../../sources/types';
 
@@ -30,7 +31,27 @@ export type Settings = {
   debugCompare: boolean;
   /** How session chunks reach the server: one HTTP request each, or one WebSocket per session. */
   transport: Transport;
+  /** Device landmarks only: who recognizes a push window, the laptop or a model on the phone (stage 2). */
+  classifier: Classifier;
 };
+
+export type Classifier = 'laptop' | 'phone_fp32' | 'phone_int8';
+
+/**
+ * The model the phone runs for push windows, or null when the laptop recognizes them. Test-set
+ * recording (storeLandmarks) keeps the laptop, which saves the landmarks.
+ */
+export function phoneModel(s: Pick<Settings, 'inference' | 'classifier' | 'storeLandmarks'>): ClassifierVariant | null {
+  if (s.inference !== 'device_landmarks' || s.storeLandmarks) return null;
+  switch (s.classifier) {
+    case 'laptop':
+      return null;
+    case 'phone_fp32':
+      return 'fp32';
+    case 'phone_int8':
+      return 'int8';
+  }
+}
 
 export type Transport = 'http' | 'websocket';
 
@@ -55,6 +76,7 @@ export const DEFAULT_SETTINGS: Settings = {
   landmarkOverlay: true,
   debugCompare: false,
   transport: 'http',
+  classifier: 'laptop',
 };
 
 const KEY = 'glasssign.settings.v1';
@@ -64,6 +86,7 @@ const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
 const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
 const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
 const TRANSPORTS = ['http', 'websocket'] as const satisfies readonly Transport[];
+const CLASSIFIERS = ['laptop', 'phone_fp32', 'phone_int8'] as const satisfies readonly Classifier[];
 const NETWORKS = ['wifi', 'hotspot', 'tunnel', 'unknown'] as const satisfies readonly Settings['network'][];
 
 function oneOf<T>(choices: readonly T[], value: unknown, fallback: T): T {
@@ -90,6 +113,7 @@ export function parseSettings(saved: unknown): Settings {
     landmarkOverlay: typeof s.landmarkOverlay === 'boolean' ? s.landmarkOverlay : d.landmarkOverlay,
     debugCompare: typeof s.debugCompare === 'boolean' ? s.debugCompare : d.debugCompare,
     transport: oneOf(TRANSPORTS, s.transport, d.transport),
+    classifier: oneOf(CLASSIFIERS, s.classifier, d.classifier),
   };
 }
 

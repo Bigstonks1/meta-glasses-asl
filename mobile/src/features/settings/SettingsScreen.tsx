@@ -6,7 +6,7 @@ import { type FrameSourceKind, GLASSES_RESOLUTIONS, type GlassesResolution, SOUR
 import { color, font, size, space, touch } from '../../ui/tokens';
 import { useEffectReducer } from '../../ui/useEffectReducer';
 import { GlassesConnect } from './GlassesConnect';
-import { type Inference, type Settings, type Transport, WINDOW_CHOICES_MS } from './settings';
+import { type Classifier, type Inference, type Settings, type Transport, WINDOW_CHOICES_MS } from './settings';
 import { initialSettingsState, type SettingsEffect, type SettingsEvent, settingsReducer } from './settingsReducer';
 import { testConnection } from './testConnection';
 
@@ -26,6 +26,8 @@ const INFERENCE_LABELS: Record<Inference, string> = {
   device_landmarks: 'Phone landmarks',
 };
 const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
+const CLASSIFIER_LABELS: Record<Classifier, string> = { laptop: 'Laptop', phone_fp32: 'Phone fp32', phone_int8: 'Phone int8' };
+const CLASSIFIERS = ['laptop', 'phone_fp32', 'phone_int8'] as const satisfies readonly Classifier[];
 const TRANSPORT_LABELS: Record<Transport, string> = { http: 'HTTP', websocket: 'WebSocket' };
 const TRANSPORTS = ['http', 'websocket'] as const satisfies readonly Transport[];
 
@@ -56,7 +58,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   };
   const [state, dispatch] = useEffectReducer(settingsReducer, () => initialSettingsState(initial, AVAILABLE_SOURCES), run);
   const { serverUrl, apiKey, source, mockSet, glassesResolution, windowMs, storeLandmarks } = state.draft;
-  const { inference, landmarkOverlay, debugCompare, transport } = state.draft;
+  const { inference, landmarkOverlay, debugCompare, transport, classifier } = state.draft;
   const error = state.urlError;
   const check = state.check;
   const save = () => dispatch({ type: 'save-pressed' });
@@ -252,6 +254,25 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
 
       {inference === 'device_landmarks' ? (
         <>
+          <View style={styles.field}>
+            <Text style={styles.label} nativeID="classifier-label">
+              Recognition
+            </Text>
+            <PillRow
+              labelledBy="classifier-label"
+              choices={CLASSIFIERS}
+              selected={classifier}
+              label={(v) => CLASSIFIER_LABELS[v]}
+              testID={(v) => `classifier-${v}`}
+              onPick={(value) => dispatch({ type: 'classifier-picked', value })}
+            />
+            <Text style={styles.hint}>
+              Phone: the phone also recognizes the sign, so Listen works without the laptop. fp32 gives the same
+              answers as the laptop; int8 is smaller and has its own threshold. Always listening and test-set
+              recording still use the laptop.
+            </Text>
+          </View>
+
           <View style={styles.field}>
             <Text style={styles.label} nativeID="overlay-label">
               Landmark overlay

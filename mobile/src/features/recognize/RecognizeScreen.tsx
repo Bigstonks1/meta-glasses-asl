@@ -15,7 +15,7 @@ import { useFadeIn } from '../../ui/useFadeIn';
 import { useNow } from '../../ui/useNow';
 import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
-import type { Inference, Settings } from '../settings/settings';
+import { type Inference, phoneModel as phoneModelOf, type Settings } from '../settings/settings';
 import { AlwaysListening, AlwaysToggle, stopNotice, whereFramesGo } from '../stream/AlwaysListeningView';
 import { useAlwaysListening } from '../stream/useAlwaysListening';
 import { CameraPreview } from './CameraPreview';
@@ -42,7 +42,9 @@ const HEALTH_DOT: Record<HealthState, string> = {
 };
 
 export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, onOpenTrials }: Props) {
-  const health = useHealth(client);
+  const phoneModel = phoneModelOf(settings);
+  const health = useHealth(client, phoneModel === null);
+  const headerText = phoneModel ? `On phone (${phoneModel})` : HEALTH_TEXT[health.state];
   const cameraRef = useRef<CameraView>(null);
   const getSource = useCallback(
     () => createSource(settings.source, () => cameraRef.current, settings.mockSet, settings.glassesResolution),
@@ -62,6 +64,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
     storeLandmarks: settings.storeLandmarks,
     inference: settings.inference,
     debugCompare: settings.debugCompare,
+    phoneModel,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
@@ -100,12 +103,14 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
           <Pressable
             testID="health-status"
             accessibilityRole="button"
-            accessibilityLabel={`${HEALTH_TEXT[health.state]}. Tap to check again.`}
+            accessibilityLabel={phoneModel ? `Recognizing on the phone, ${phoneModel} model.` : `${headerText}. Tap to check again.`}
             onPress={health.refresh}
             style={styles.headerButton}
           >
-            <View style={[styles.dot, { backgroundColor: HEALTH_DOT[health.state] }]} />
-            <Text style={[styles.headerText, live && styles.onLive]}>{HEALTH_TEXT[health.state]}</Text>
+            <View style={[styles.dot, { backgroundColor: phoneModel ? color.ok : HEALTH_DOT[health.state] }]} />
+            <Text style={[styles.headerText, styles.statusText, live && styles.onLive]} numberOfLines={1}>
+              {headerText}
+            </Text>
           </Pressable>
           <View style={styles.headerLinks}>
             <Pressable
@@ -147,9 +152,10 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
             windowMs={settings.windowMs}
             saving={settings.storeLandmarks}
             inference={settings.inference}
+            onPhone={phoneModel !== null}
           />
         ) : state.phase === 'sending' ? (
-          <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
+          <Hero lead={phoneModel ? 'Recognizing on the phone.' : 'Frames sent. Waiting for the server.'} hero="Reading the sign" />
         ) : state.phase === 'error' ? (
           <Hero
             lead="Couldn't get a result. Nothing was spoken."
@@ -260,11 +266,14 @@ export function Capturing({
   windowMs = MAX_WINDOW_MS,
   saving = false,
   inference = 'server',
+  onPhone = false,
 }: {
   startedAt?: number;
   windowMs?: number;
   saving?: boolean;
   inference?: Inference;
+  /** The phone recognizes the sign: nothing goes to the laptop. */
+  onPhone?: boolean;
 }) {
   const reduceMotion = useReduceMotion();
   const now = useNow(100);
@@ -276,7 +285,7 @@ export function Capturing({
       <Text style={[styles.lead, styles.onLive]}>
         {saving
           ? `The camera is on. ${whereFramesGo(inference)} Their landmarks are saved for the test set.`
-          : `The camera is on. ${whereFramesGo(inference)}`}
+          : `The camera is on. ${onPhone ? 'Frames stay on the phone and are not saved.' : whereFramesGo(inference)}`}
       </Text>
       <Text style={[styles.hero, styles.onLive]}>Recognizing</Text>
       <Text style={[styles.lead, styles.onLive]}>
@@ -441,7 +450,7 @@ const styles = StyleSheet.create({
     color: color.ink,
     paddingVertical: space.s,
   },
-  headerRight: { alignItems: 'flex-end' },
+  headerRight: { alignItems: 'flex-end', flexShrink: 1, marginLeft: space.m },
   headerLinks: { flexDirection: 'row', gap: space.l },
   headerButton: {
     minHeight: touch.min,
@@ -451,6 +460,7 @@ const styles = StyleSheet.create({
   },
   headerText: { fontFamily: font.text, fontSize: size.small, color: color.ink },
   link: { textDecorationLine: 'underline' },
+  statusText: { flexShrink: 1 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: space.l, paddingVertical: space.xl, gap: space.xl },
   heroBlock: { gap: space.m, maxWidth: 560, width: '100%', alignSelf: 'center' },
