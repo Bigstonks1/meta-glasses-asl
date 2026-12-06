@@ -1,0 +1,58 @@
+# B1 + B2 (2026-12-05): transformer-hpl-vidaug-v1's recipe plus
+#   - fill: interpolate      missing points between two detections are interpolated in time
+#   - aspect_ref: "4:3"      degraded caches that record frame_size (glasses_like_portrait) get the
+#                            4:3 geometry first, as the server does with ASL_ASPECT_REF=4:3
+#   - augment.aspect         uncorrected frame shape: y scale log-uniform in [1/1.25, 1.25]
+#   - augment.view_deg       3D camera yaw +-25 deg, pitch +-20 deg (MediaPipe z, anchored)
+#   - glasses_like_portrait  added to the video-level alternates (train split only)
+# Create the portrait train landmarks first:
+#   uv run python -m asl_ml.degrade --vocab configs/vocab_250.json --split train \
+#       --condition glasses_like_portrait
+# Selection stays on clean val. Ablation without the two new landmark augmentations:
+# train_transformer_vidaug_portrait.yaml.
+model_id: transformer-hpl-vidaug-aspect-v1
+architecture: transformer
+keypoint_set: hands_pose_lips
+normalization: shoulder
+fill: interpolate
+aspect_ref: "4:3"
+num_frames: 64
+confidence_threshold: 0.5
+seed: 0
+data:
+  vocab: vocab_250.json
+  splits_dir: asl_citizen/splits
+  landmarks_dir: landmarks/asl_citizen/clean
+model:
+  d_model: 256
+  layers: 4
+  heads: 4
+  ff: 1024
+  dropout: 0.1
+train:
+  epochs: 100
+  batch_size: 64
+  lr: 5.0e-4
+  weight_decay: 0.05
+  label_smoothing: 0.1
+  amp: true
+  num_workers: 2
+augment:
+  rotation_deg: 15
+  scale: 0.15
+  shear: 0.15
+  jitter: 0.01
+  speed: [0.75, 1.25]
+  frame_drop: 0.1
+  hand_dropout: 0.1
+  aspect: 1.25
+  view_deg: [25, 20]
+augment_video:
+  p: 0.5
+  landmarks_dirs:  # relative to the data root
+    - landmarks/asl_citizen/glasses_like
+    - landmarks/asl_citizen/res360
+    - landmarks/asl_citizen/crf36
+    - landmarks/asl_citizen/view_mild
+    - landmarks/asl_citizen/motion_mild
+    - landmarks/asl_citizen/glasses_like_portrait
