@@ -1,6 +1,6 @@
 import type { MockSet } from '../../sources/mock';
 import type { FrameSourceKind, GlassesResolution } from '../../sources/types';
-import { type Inference, normalizeServerUrl, type Settings, validateServerUrl } from './settings';
+import { type Inference, normalizeServerUrl, type Settings, type Transport, validateServerUrl } from './settings';
 import type { ConnectionCheck } from './testConnection';
 
 /** The fields the screen edits; the rest of Settings is kept as it was. */
@@ -16,6 +16,7 @@ export type Draft = Pick<
   | 'inference'
   | 'landmarkOverlay'
   | 'debugCompare'
+  | 'transport'
 >;
 
 export type CheckState = { status: 'idle' } | { status: 'checking'; id: number } | { status: 'done'; result: ConnectionCheck };
@@ -33,6 +34,7 @@ export type SettingsEvent =
   | { type: 'inference-picked'; value: Inference }
   | { type: 'overlay-picked'; value: boolean }
   | { type: 'compare-picked'; value: boolean }
+  | { type: 'transport-picked'; value: Transport }
   | { type: 'save-pressed' }
   | { type: 'check-pressed' }
   | { type: 'check-finished'; id: number; result: ConnectionCheck };
@@ -43,7 +45,7 @@ export type SettingsEffect =
 
 export function initialSettingsState(initial: Settings, available: readonly FrameSourceKind[]): SettingsState {
   const { serverUrl, apiKey, mockSet, glassesResolution, windowMs, storeLandmarks } = initial;
-  const { inference, landmarkOverlay, debugCompare } = initial;
+  const { inference, landmarkOverlay, debugCompare, transport } = initial;
   const source = available.includes(initial.source) ? initial.source : (available[0] ?? initial.source);
   return {
     draft: {
@@ -57,6 +59,7 @@ export function initialSettingsState(initial: Settings, available: readonly Fram
       inference,
       landmarkOverlay,
       debugCompare,
+      transport,
     },
     urlError: null,
     check: { status: 'idle' },
@@ -91,6 +94,8 @@ export function settingsReducer(s: SettingsState, event: SettingsEvent): [Settin
       return edit(s, { landmarkOverlay: event.value });
     case 'compare-picked':
       return edit(s, { debugCompare: event.value });
+    case 'transport-picked':
+      return edit(s, { transport: event.value });
     case 'save-pressed': {
       const urlError = validateServerUrl(s.draft.serverUrl);
       if (urlError) return [{ ...s, urlError }, []];

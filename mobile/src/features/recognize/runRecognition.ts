@@ -11,6 +11,7 @@ import {
 import type { Frame, FrameSource, StreamInfo } from '../../sources/types';
 import { TARGET_FPS } from '../../sources/types';
 import { chunkFps } from '../stream/streamController';
+import { httpChannel, type OpenChannel, type SessionChannel } from '../../api/sessionChannel';
 import { jpegUploader, type Uploader } from './uploader';
 
 export const MAX_WINDOW_MS = 2500; // FR2
@@ -49,6 +50,8 @@ export type RecognitionDeps<F extends Frame = Frame> = {
   requestTimeoutMs?: number;
   /** How the phone reaches the server, for the latency study (LatencyReport.network). */
   network?: LatencyReport['network'];
+  /** How a window session's chunks travel once it exists (Settings.transport). Default: HTTP. */
+  channel?: OpenChannel;
   /** Called once the source is capturing (after camera start-up), when the window's clock starts. */
   onWindowOpen?: () => void;
   /** Called once the window is closed and frames are being sent. */
@@ -188,13 +191,22 @@ async function duringCapture<F extends Frame>(
     source.releaseFrames(frames);
     throw e;
   }
+  let channel: SessionChannel;
+  try {
+    channel = await (deps.channel ?? httpChannel(client, timeoutMs))(session);
+  } catch (e) {
+    dropSession(session);
+    await source.stopStream();
+    source.releaseFrames(frames);
+    throw e;
+  }
   deps.onWindowOpen?.();
 
   let seq = 0;
   let payloadBytes: number | undefined = 0;
   const post = async (batch: F[]) => {
     const meta = { seq: seq++, fps: info.fps, frame_timestamps_ms: batch.map((f) => f.t_ms) };
-    const sent = await uploader.chunk(client, session.session_id, meta, batch, timeoutMs);
+    const sent = await uploader.chunk(channel, meta, batch);
     payloadBytes = sent.payloadBytes === undefined || payloadBytes === undefined ? undefined : payloadBytes + sent.payloadBytes;
   };
   let inFlight: Promise<void> | null = null;
@@ -218,21 +230,21 @@ async function duringCapture<F extends Frame>(
 
   try {
     if (reason === 'cancel') {
-      dropSession(session);
+      channel.cancel();
       throw new CancelledError();
     }
     if (streamError) {
-      dropSession(session);
+      channel.cancel();
       throw streamError;
     }
     deps.onSending?.();
     await inFlight;
     if (chunkError !== undefined) {
-      dropSession(session);
+      channel.cancel();
       throw chunkError instanceof Error ? chunkError : new Error(String(chunkError));
     }
     if (frames.length < MIN_FRAMES) {
-      dropSession(session);
+      channel.cancel();
       throw tooFewFrames(frames.length);
     }
     while (pending.length > session.max_chunk_frames) await post(pending.splice(0, session.max_chunk_frames));
@@ -240,8 +252,7 @@ async function duringCapture<F extends Frame>(
 
     const requestSent = now();
     const finished = await uploader.finish(
-      client,
-      session.session_id,
+      channel,
       {
         seq,
         client_request_id: clientRequestId,
@@ -250,7 +261,6 @@ async function duringCapture<F extends Frame>(
         ...(info.sourceResolution ? { source_resolution: info.sourceResolution } : {}),
       },
       last,
-      timeoutMs,
     );
     const bytes = finished.payloadBytes === undefined || payloadBytes === undefined ? undefined : payloadBytes + finished.payloadBytes;
     const outcome = await speakAndReport(deps, {

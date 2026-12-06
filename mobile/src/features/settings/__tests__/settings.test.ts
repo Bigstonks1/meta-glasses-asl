@@ -37,12 +37,20 @@ describe('stored settings', () => {
   it('replaces each invalid or unknown stored value with its default and keeps the valid ones', async () => {
     await AsyncStorage.setItem(
       'glasssign.settings.v1',
-      JSON.stringify({ serverUrl: 'http://192.168.0.15:8001', source: 'webcam', windowMs: '5500', network: 'hotspot', apiKey: 42 }),
+      JSON.stringify({
+        serverUrl: 'http://192.168.0.15:8001',
+        source: 'webcam',
+        windowMs: '5500',
+        network: 'hotspot',
+        apiKey: 42,
+        transport: 'websocket',
+      }),
     );
 
     const loaded = await loadSettings();
 
-    expect(loaded).toEqual({ ...DEFAULT_SETTINGS, serverUrl: 'http://192.168.0.15:8001', network: 'hotspot' });
+    expect(loaded).toEqual({ ...DEFAULT_SETTINGS, serverUrl: 'http://192.168.0.15:8001', network: 'hotspot', transport: 'websocket' });
+    expect(DEFAULT_SETTINGS.transport).toBe('http');
   });
 
   it('falls back to the defaults for a value that is not JSON', async () => {

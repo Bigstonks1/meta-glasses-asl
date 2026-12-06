@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AccessibilityInfo, AppState } from 'react-native';
 
 import type { ApiClient, LatencyReport } from '../../api/client';
+import type { OpenChannel } from '../../api/sessionChannel';
 import { compareWithServer, deviceSource } from '../../ondevice/deviceRecognition';
 import type { FrameSource } from '../../sources/types';
 import type { Inference } from '../settings/settings';
@@ -31,6 +32,8 @@ type Options = {
   inference?: Inference;
   /** Device inference: send each window to /v1/debug/compare after the answer. */
   debugCompare?: boolean;
+  /** HTTP or WebSocket for the window's chunks (Settings.transport). */
+  channel?: OpenChannel;
 };
 
 /** One push window, with landmarks computed on the phone when `inference` says so. */
@@ -50,7 +53,7 @@ async function recognize(deps: RecognitionDeps, stop: Promise<StopReason>, infer
 export function useRecognize(client: ApiClient, getSource: () => FrameSource, sessionId: string, opts: Options = {}) {
   const [state, setState] = useState<RecognizeState>({ phase: 'idle' });
   const [recognizer] = useState(() => createRecognizer(setState));
-  const { network, maxWindowMs, storeLandmarks, onSettled, inference = 'server', debugCompare = false } = opts;
+  const { network, maxWindowMs, storeLandmarks, onSettled, inference = 'server', debugCompare = false, channel } = opts;
 
   const toggle = useCallback(() => {
     recognizer.toggle((stopRequested, hooks) => {
@@ -63,6 +66,7 @@ export function useRecognize(client: ApiClient, getSource: () => FrameSource, se
           network,
           maxWindowMs,
           storeLandmarks,
+          channel,
           speak: (text) => speak(text),
           ...hooks,
         },
@@ -71,7 +75,7 @@ export function useRecognize(client: ApiClient, getSource: () => FrameSource, se
         debugCompare,
       );
     }, onSettled);
-  }, [recognizer, client, getSource, sessionId, network, maxWindowMs, storeLandmarks, onSettled, inference, debugCompare]);
+  }, [recognizer, client, getSource, sessionId, network, maxWindowMs, storeLandmarks, onSettled, inference, debugCompare, channel]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
