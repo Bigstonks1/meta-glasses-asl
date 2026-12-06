@@ -65,6 +65,25 @@ index fea9e8e..9a63290 100644
      }
  
      private func handleError(sessionId: String, error: StreamError) {
+diff --git a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDAT.podspec b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDAT.podspec
+index 25d97af..15ff007 100644
+--- a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDAT.podspec
++++ b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDAT.podspec
+@@ -31,6 +31,14 @@ Pod::Spec.new do |s|
+     products: ['MWDATCore', 'MWDATCamera', 'MWDATDisplay', 'MWDATMockDevice', 'MWDATInputs', 'MWDATMotion', 'MWDATSpeech']
+   )
+ 
++  # GlassSign: MediaPipe for modules/holistic-landmarker. Two pods with Swift packages
++  # collide in React Native's shared products dir, so this pod brings in both.
++  spm_dependency(s,
++    url: 'https://github.com/google-ai-edge/mediapipe',
++    requirement: { kind: 'upToNextMinorVersion', minimumVersion: '1.3.0' },
++    products: ['MediaPipeTasksVision']
++  )
++
+   # Swift/Objective-C settings
+   s.pod_target_xcconfig = {
+     'DEFINES_MODULE' => 'YES',
 diff --git a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDATModule.swift b/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDATModule.swift
 index 63a17a5..8058c6e 100644
 --- a/node_modules/@chrisgocode/expo-meta-wearables-dat/ios/EMWDATModule.swift
