@@ -97,6 +97,7 @@ yarn-error.*
 
 # Not needed to build the app (docs/research is never uploaded)
 /docs/
+/poster/
 /backend/
 /scripts/
 /mobile/docs/
