@@ -56,3 +56,30 @@ fp32, and int8 for a smaller file.
 
 - One model, one seed. Phone timing is measured on the iPhone, not here.
 - `glasses_like` is a simulation. Real glasses frames are still to be scored (PRD §8.2).
+
+## More phone models (2026-12-06)
+
+The app can also run two other models on the phone (PRD §17, "Model choice on the phone"):
+`transformer-hpl-v1`, trained on webcam video only, and `kaggle-islr-1st-ft-vidaug-v1`. The export
+supports the Kaggle ISLR 1st architecture: its input is `asl_ml.kaggle_islr.kaggle_input`,
+(1, T, 708) for any T up to 384, so the ONNX model has a dynamic frame axis. Only fp32 is bundled.
+
+```bash
+uv run --group onnx python -m asl_ml.onnx_export --model-dir $M/transformer-hpl-v1
+uv run --group onnx python -m asl_ml.onnx_export --model-dir $M/kaggle-islr-1st-ft-vidaug-v1
+uv run --group onnx python -m asl_ml.onnx_export --model-dir $M/transformer-hpl-v1-onnx-fp32 \
+    --bundle-to ../mobile/assets/models/classifier/webcam
+uv run --group onnx python -m asl_ml.onnx_export --model-dir $M/kaggle-islr-1st-ft-vidaug-v1-onnx-fp32 \
+    --bundle-to ../mobile/assets/models/classifier/kaggle
+```
+
+Parity on the clean val split (949 clips), from `*-fp32.parity.json`:
+
+| Model | Size | Max prob. difference | Same top-1 | Same accept/fallback | τ |
+|---|---:|---:|---:|---:|---:|
+| `transformer-hpl-v1` fp32 | 13.5 MB | 1.7e-6 | 100% | 100% | 0.8103 |
+| `kaggle-islr-1st-ft-vidaug-v1` fp32 | 7.4 MB | 2.8e-6 | 100% | 99.89% | 0.4071 |
+
+One Kaggle val clip changes decision: its top score is within 3e-6 of τ. The phone's port of
+`kaggle_input` is checked against the Python on synthetic landmarks
+(`mobile/src/ondevice/classifier/__tests__/kaggle.fixture.json`).

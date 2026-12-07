@@ -22,6 +22,7 @@ from asl_ml.landmarks import Landmarks
 
 MAX_LEN = 384
 PAD = -100.0
+CENTER = 17  # the face point the notebook centers on
 NUM_POINTS_CHANNELS = 708
 
 NOSE = [1, 2, 98, 327]
@@ -44,7 +45,7 @@ def kaggle_input(lm: Landmarks) -> np.ndarray:
     """Port of the notebook's Preprocess layer -> (T, 708) float32. Each coordinate channel is
     normalized on its own, so z (which the model drops) cannot affect x and y."""
     xy = lm.xyz[:, :, :2].astype(np.float32)
-    mean = _nanmean(xy[:, [17]], axis=(0, 1))
+    mean = _nanmean(xy[:, [CENTER]], axis=(0, 1))
     mean = np.where(np.isnan(mean), 0.5, mean)
     x = xy[:, POINTS]
     with np.errstate(invalid="ignore", divide="ignore"):

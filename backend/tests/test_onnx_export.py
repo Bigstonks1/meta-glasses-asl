@@ -5,7 +5,8 @@ import pytest
 import torch
 import yaml
 
-from asl_ml.calibrate import bake_temperature
+from asl_ml.calibrate import TemperatureScaled, bake_temperature
+from asl_ml.kaggle_islr import CENTER, MAX_LEN, POINTS, KaggleNet
 from asl_ml.models import build_model, export_torchscript
 from asl_ml.preprocess import load_keypoint_set
 
@@ -38,6 +39,57 @@ def calibrated_artifact(tmp_path):
     (tmp_path / "labels.json").write_text(json.dumps([{"id": i} for i in range(5)]), "utf-8")
     (tmp_path / "train_config.yaml").write_text(yaml.safe_dump({"model": PARAMS}), "utf-8")
     return tmp_path, cfg, kps
+
+
+@pytest.fixture
+def kaggle_artifact(tmp_path):
+    """A random 5-class Kaggle ISLR 1st net, calibrated and traced as asl_ml.retrain saves it."""
+    torch.manual_seed(0)
+    model = TemperatureScaled(KaggleNet(5), 0.7).eval()
+    with torch.no_grad():
+        torch.jit.trace(model, torch.zeros(1, 16, 708), check_trace=False).save(
+            str(tmp_path / "model.pt")
+        )
+    cfg = {
+        "model_id": "tiny-kaggle",
+        "architecture": "kaggle-islr-1st",
+        "keypoint_set": "kaggle-islr-1st",
+        "normalization": "as-published",
+        "num_frames": None,
+        "input": "kaggle_islr",
+        "confidence_threshold": 0.4,
+    }
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    labels = [{"id": i, "gloss": f"G{i}", "english": f"g {i}"} for i in range(5)]
+    (tmp_path / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    (tmp_path / "train_config.yaml").write_text(yaml.safe_dump({}), "utf-8")
+    return tmp_path, cfg
+
+
+@pytest.mark.parametrize("frames", [1, 9, 40])
+def test_the_kaggle_onnx_export_takes_any_window_length(kaggle_artifact, frames):
+    model_dir, cfg = kaggle_artifact
+    x = torch.from_numpy(np.random.default_rng(frames).normal(size=(1, frames, 708))).float()
+
+    export(eager_model(model_dir), cfg, model_dir / "model.onnx")
+
+    reference = torch.jit.load(str(model_dir / "model.pt"))(x).detach()
+    assert OnnxModel(model_dir / "model.onnx")(x) == pytest.approx(reference, abs=1e-4)
+
+
+def test_the_kaggle_phone_bundle_has_what_kaggle_input_needs(kaggle_artifact, tmp_path_factory):
+    model_dir, cfg = kaggle_artifact
+    export(eager_model(model_dir), cfg, model_dir / "model.onnx")
+    out = tmp_path_factory.mktemp("bundle")
+
+    phone_bundle(model_dir, out, "4:3")
+
+    spec = json.loads((out / "phone.json").read_text(encoding="utf-8"))
+    assert spec["input"] == "kaggle_islr"
+    assert spec["keypoint_indices"] == POINTS
+    assert (spec["center_index"], spec["max_frames"]) == (CENTER, MAX_LEN)
+    assert spec["confidence_threshold"] == 0.4 and spec["aspect_ref"] == "4:3"
+    assert "num_frames" not in spec
 
 
 def test_the_onnx_export_gives_the_calibrated_torchscript_logits(calibrated_artifact):

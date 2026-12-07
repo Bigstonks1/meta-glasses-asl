@@ -1,0 +1,15 @@
+{
+  "source_model": "kaggle-islr-1st-ft-vidaug-v1",
+  "variant": "fp32",
+  "val": "asl_citizen/splits/val.csv (landmarks/asl_citizen/clean)",
+  "bytes": 7449198,
+  "clips": 949,
+  "max_abs_prob_diff": 2.8312206268310547e-06,
+  "top1_agreement": 1.0,
+  "decision_agreement": 0.9989462592202318,
+  "tau": 0.40708377957344055,
+  "top1_accuracy": {
+    "reference": 0.9409905163329821,
+    "candidate": 0.9409905163329821
+  }
+}
