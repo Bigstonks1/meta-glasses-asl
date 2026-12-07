@@ -68,6 +68,9 @@ class FramesMeta(BaseModel):
     store_landmarks: bool = False
 
 
+SourceResolution = Annotated[list[Annotated[int, Field(ge=1)]], Field(min_length=2, max_length=2)]
+
+
 class LandmarkFrame(BaseModel):
     t_ms: int = Field(ge=0)
     pose: Annotated[list[Point4], Field(min_length=33, max_length=33)]
@@ -82,6 +85,7 @@ class LandmarksRequest(BaseModel):
     source: FrameSource
     fps: Fps
     top_k: TopK = 3
+    source_resolution: SourceResolution | None = None
     # maxItems (300) is checked in the route so it can return 413 instead of 400.
     frames: list[LandmarkFrame] = Field(min_length=8)
 
@@ -133,16 +137,22 @@ class SentenceRequest(BaseModel):
     glosses: list[str] = Field(min_length=1, max_length=20)
 
 
+SessionMode = Literal["stream", "window"]
+
+
 class StreamSessionRequest(BaseModel):
     client_session_id: str | None = None
     source: FrameSource
     fps: Fps
     top_k: TopK = 3
+    mode: SessionMode = "stream"
+    store_landmarks: bool = False
 
 
 class StreamSession(BaseModel):
     session_id: str
     client_session_id: str | None = None
+    mode: SessionMode | None = None
     model_id: str
     idle_timeout_s: int = Field(ge=1)
     max_session_s: int = Field(ge=1)
@@ -151,6 +161,84 @@ class StreamSession(BaseModel):
 
 
 class StreamChunkMeta(BaseModel):
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+    fps: Fps
+    frame_timestamps_ms: list[Annotated[int, Field(ge=0)]]
+    source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
+
+
+class StreamLandmarksChunk(BaseModel):
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+    fps: Fps
+    source_resolution: SourceResolution | None = None
+    # maxItems (max_chunk_frames) is checked in the route so it can return 413 instead of 400.
+    frames: list[LandmarkFrame] = Field(min_length=1)
+
+
+class ClientResult(BaseModel):
+    status: Literal["recognized", "low_confidence", "no_hands"]
+    predictions: list[Prediction] = Field(max_length=10)
+    model_id: str
+    landmarks_ms: float | None = Field(default=None, ge=0)
+    inference_ms: float | None = Field(default=None, ge=0)
+
+
+class DebugCompareMeta(BaseModel):
+    client_request_id: str | None = None
+    source: FrameSource
+    fps: Fps
+    source_resolution: SourceResolution | None = None
+    client_landmarks: list[LandmarkFrame] = Field(min_length=8, max_length=90)
+    client_landmarker: str | None = None
+    client_result: ClientResult | None = None
+
+
+class PartDistance(BaseModel):
+    pose: float | None = None
+    left_hand: float | None = None
+    right_hand: float | None = None
+
+
+class HandsRatio(BaseModel):
+    server: float = Field(ge=0, le=1)
+    client: float = Field(ge=0, le=1)
+
+
+class DebugCompareResult(BaseModel):
+    request_id: str
+    client_request_id: str | None = None
+    frames: int = Field(ge=0)
+    distance: PartDistance
+    hand_agreement: float = Field(ge=0, le=1)
+    hands_detected_ratio: HandsRatio
+    server: RecognitionResult
+    from_client_landmarks: RecognitionResult
+    client_result: ClientResult | None = None
+
+
+class WsFramesHeader(BaseModel):
+    type: Literal["frames"]
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+    fps: Fps
+    frame_timestamps_ms: list[Annotated[int, Field(ge=0)]]
+    count: int = Field(ge=1)  # maximum (max_chunk_frames) checked in the handler
+    source_resolution: Annotated[list[int], Field(min_length=2, max_length=2)] | None = None
+
+
+class WsLandmarks(StreamLandmarksChunk):
+    type: Literal["landmarks"]
+
+
+class WsFinish(BaseModel):
+    type: Literal["finish"]
+    seq: int = Field(ge=0)
+    client_request_id: str | None = None
+
+
+class WindowFinishMeta(BaseModel):
     seq: int = Field(ge=0)
     client_request_id: str | None = None
     fps: Fps

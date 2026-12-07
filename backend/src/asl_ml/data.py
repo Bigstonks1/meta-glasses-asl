@@ -17,8 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
-from asl_ml.landmarks import load_npz
-from asl_ml.preprocess import KeypointSet, finalize, select
+from asl_ml.landmarks import Landmarks, load_frame_size, load_npz
+from asl_ml.preprocess import KeypointSet, correct_aspect, finalize, select
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -130,6 +130,12 @@ def build_items(
 # --- dataset --------------------------------------------------------------------------------
 
 
+def load_landmarks(path: Path, aspect_ref: float | None = None) -> Landmarks:
+    lm = load_npz(path)[0]
+    size = load_frame_size(path) if aspect_ref else None
+    return correct_aspect(lm, *size, aspect_ref) if size else lm
+
+
 class LandmarkDataset:
     """torch-style Dataset: (x (num_frames, K, 2) float32, label). Clips are loaded once and
     kept in memory as selected, normalized keypoints (~40 KB per clip).
@@ -137,7 +143,11 @@ class LandmarkDataset:
     Video-level augmentation (E3): with alternate_dirs (landmark caches of degraded versions of
     the same clips, from asl_ml.degrade), each sample is, with probability p_alternate, replaced
     by one of the degraded versions that exist for that clip, chosen uniformly. Alternates are
-    kept as float16 to halve their memory."""
+    kept as float16 to halve their memory.
+
+    With aspect_ref (width / height), a clip whose cache records frame_size is given that frame
+    shape first (preprocess.correct_aspect, as the server does with ASL_ASPECT_REF); clips
+    without frame_size are used as they are. fill is preprocess.finalize's fill."""
 
     def __init__(
         self,
@@ -149,15 +159,23 @@ class LandmarkDataset:
         alternate_dirs: list[Path] | None = None,
         p_alternate: float = 0.0,
         seed: int | None = None,
+        aspect_ref: float | None = None,
+        fill: str = "zero",
     ):
         self.items, self.kps, self.num_frames, self.augment = items, kps, num_frames, augment
-        self.clips = [select(load_npz(it.path)[0], kps, normalization) for it in items]
+        self.fill = fill
+        with_z = augment is not None and augment.needs_z
+
+        def load(path: Path) -> np.ndarray:
+            return select(load_landmarks(path, aspect_ref), kps, normalization, with_z)
+
+        self.clips = [load(it.path) for it in items]
         self.labels = np.array([it.label for it in items], np.int64)
         self.p_alternate = p_alternate
         self.rng = np.random.default_rng(seed)
         self.alternates = [
             [
-                select(load_npz(p)[0], kps, normalization).astype(np.float16)
+                load(p).astype(np.float16)
                 for d in alternate_dirs or []
                 if (p := Path(d) / it.path.name).is_file()
             ]
@@ -174,4 +192,4 @@ class LandmarkDataset:
             x = alts[self.rng.integers(len(alts))].astype(np.float32)
         if self.augment is not None:
             x = self.augment(x, self.kps)
-        return finalize(x, self.num_frames), self.labels[i]
+        return finalize(x, self.num_frames, self.fill), self.labels[i]

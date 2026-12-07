@@ -48,6 +48,12 @@ Literature check done 2026-11-07 (targeted search for egocentric/wearable sign r
 - **ASL Citizen** and the Kaggle ISLR models are trained on signer-facing webcam/phone video.
 - We found **no work evaluating an ISLR model on commodity, single-camera, consumer glasses worn by an *observer*** and streamed over Bluetooth at ≤720p with adaptive quality, and few papers report **end-to-end latency**.
 
+Second check, 2026-12-05 (peer-reviewed venues 2022–2026: CVPR, ICCV, ECCV, WACV, NeurIPS, ICLR, ICML, FG, ASSETS, TACCESS, BMVC, the LREC sign-language workshop, SLTAT, ACL, EMNLP, CHI, UIST; abstracts only):
+
+- We found no paper that measures isolated sign recognition from a head-worn or glasses camera of an observer. The nearest work is studio multi-view ISLR (MM-WLAuslan, NeurIPS 2024 D&B; Dinh et al., WACV 2025; Shen et al., ICCV 2025, view synthesis), egocentric hand pose (V-HPOT, WACV 2026; EgoSSA, FG 2026, stereo ASL hand reconstruction), and an egocentric ASL tutor that trains and tests in the same view (CHI 2026).
+- We found no paper that studies abstention or threshold transfer for sign recognition. General selective-classification work (NeurIPS 2024, NeurIPS 2025, ICML 2026) is the nearest.
+- Write the claim as "we found no prior work", and cite the nearest work above.
+
 **The gap we claim (narrowed after the check):** quantify the *webcam-to-observer-glasses domain gap* for pose-based isolated sign recognition, test whether simulation-based augmentation closes it, and report the end-to-end latency of a working consumer-hardware pipeline. Don't claim to be "the first glasses ASL system". SignGlass and TransASL exist and must be cited.
 
 ## 3. Goals and non-goals
@@ -258,6 +264,13 @@ Must-achieve is met when O1 is reported (target hit, or the shortfall honestly e
 
 This prototype is a research tool for **short, low-stakes exchanges**. It is **not a replacement for qualified human interpreters** and must not be used in medical, legal, emergency, or other high-stakes settings. Isolated recognition of ~250 signs captures only a small fraction of ASL, which is a full language with its own grammar, facial grammar, and non-manual markers that this system ignores. To limit harm from misrecognition, the system stays silent or says "I didn't understand" below a calibrated confidence threshold instead of guessing. Smart glasses record bystanders, so by default the app only captures during an explicit push-to-recognize window, shows a visible recording state, processes frames in memory on a local laptop (no cloud), and does not store raw video by default. The optional always-on listening mode (FR12) is off by default on every launch and turned on explicitly by the wearer. It shows a persistent listening indicator alongside the glasses' capture LED, times out automatically, and keeps landmarks only in a per-session memory buffer that is dropped when the mode is turned off. Because it captures bystanders continuously, it is raised with the instructor as part of the IRB question. Every test recording requires written informed consent from fluent signers, and whether IRB review is required will be confirmed with the instructor before any recording. We train and test on consented datasets (ASL Citizen, optionally Sem-Lex) and deliberately avoid scraped data (WLASL). Prior work found ASL Citizen models perform unevenly across signer groups, including by estimated skin tone (Atwell et al., 2024), so we report per-signer results and, where feasible, an exploratory fairness breakdown, and we state its limits. Feedback from Deaf and ASL-fluent people will be sought on the concept and the demo, and recorded in the final report.
 
+Added 2026-12-05 after the second literature check:
+
+- Deaf-led work criticizes hearing-centered "communication barrier" framing and wearable sign-to-speech devices: Desai et al., *Systemic Biases in Sign Language AI Research* (LREC sign-language workshop 2024), and Suchanek et al., *"I'm not a problem to be solved"* (ASSETS 2026, a signing-glove study that the Deaf researcher stopped). The final report cites both in its motivation and limitations, and does not present the tool as a bridge or a solution.
+- Deaf community surveys show where automatic translation is wanted and what accuracy it needs (Tran et al., ASSETS 2023 poster). ML practitioners and Deaf signers rank priorities differently (Kamikubo et al., ASSETS 2025).
+- Pose landmarks are not anonymous: Deaf experts and a classifier identified signers from skeletons (LREC sign-language workshop 2024; also EMNLP 2023 Findings). Stored landmarks (`store_landmarks: true`) are personal data, and the report must not call them anonymized.
+- The per-group breakdown uses ASL Citizen's released demographics (`asl_ml.signer_groups`, `docs/results/signer_groups/`). The 11 test signers are all Deaf, and only groups with at least 3 signers are reported. Skin tone is not in the released file, so the Atwell et al. skin-tone result is not replicated.
+
 ## 13. Course and AI relevance
 
 - **Supervised learning / classification** over spatio-temporal data: graph convolution (ST-GCN) vs. attention (transformer).
@@ -292,7 +305,7 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 2. Microsoft. *ASL Citizen baseline code (I3D, ST-GCN), MIT license, weights in releases.* https://github.com/microsoft/ASL-citizen-code
 3. Google / Kaggle. *Google – Isolated Sign Language Recognition (asl-signs), 2023.* https://www.kaggle.com/competitions/asl-signs [VERIFY data terms]
 4. *Representing Signs as Signs: One-Shot ISLR to Facilitate Functional Sign Language Technologies* (PoseFormer results on ASL Citizen). arXiv:2502.20171. [VERIFY venue]
-5. Atwell, K., Bragg, D., Alikhani, M. *Studying and Mitigating Biases in Sign Language Understanding Models.* arXiv:2410.05206, 2024.
+5. Atwell, K., Bragg, D., Alikhani, M. *Studying and Mitigating Biases in Sign Language Understanding Models.* EMNLP 2024 (main). https://aclanthology.org/2024.emnlp-main.17/
 6. *SignGlass: First-Person View Comprehensive and Generalizable ASL Translation Using Wearable Glass.* UIST 2025. https://doi.org/10.1145/3746059.3747782
 7. *TransASL: A Smart Glass Based Comprehensive ASL Recognizer in Daily Life*, 2023. [VERIFY full citation]
 8. Yan, S., Xiong, Y., Lin, D. *Spatial Temporal Graph Convolutional Networks for Skeleton-Based Action Recognition.* AAAI 2018.
@@ -301,8 +314,16 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 11. Meta. *Wearables Device Access Toolkit documentation.* https://wearables.developer.meta.com/docs/develop/dat · FAQ: https://developers.meta.com/wearables/faq
 12. *expo-meta-wearables-dat* (community Expo module, unaffiliated with Meta). npm: `@chrisgocode/expo-meta-wearables-dat`. Coverage: https://mixed-news.com/en/?p=35220
 13. Expo. *EAS Build, iOS development builds for devices.* https://docs.expo.dev/tutorial/eas/ios-development-build-for-devices/
-14. Kezar, L., et al. *The Sem-Lex Benchmark: Modeling ASL Signs and Their Phonemes.* ASSETS 2023. [VERIFY]
+14. Kezar, L., et al. *The Sem-Lex Benchmark: Modeling ASL Signs and Their Phonemes.* ASSETS 2023. https://doi.org/10.1145/3597638.3608408
 15. Boise State Registrar. *Fall 2026 Academic Calendar.* https://www.boisestate.edu/registrar/boise-state-academic-calendars/fall-2026-academic-calendar/
+16. Desai, A., et al. *Systemic Biases in Sign Language AI Research: A Deaf-Led Call to Reevaluate Research Agendas.* LREC-COLING 2024 sign-language workshop. https://aclanthology.org/2024.signlang-1.6/
+17. Suchanek, O. J., Schuegerl, V., Spiel, K. *"I'm not a problem to be solved": Trying (and Failing) to research a Signing Glove as a Deaf Person.* ASSETS 2026 (short paper). https://doi.org/10.1145/3797867.3832764
+18. Tran, N., Ladner, R. E., Bragg, D. *U.S. Deaf Community Perspectives on Automatic Sign Language Translation.* ASSETS 2023 (poster). https://doi.org/10.1145/3597638.3614507
+19. Kamikubo, R., et al. *Exploring Collaboration to Center the Deaf Community in Sign Language AI.* ASSETS 2025. https://doi.org/10.1145/3663547.3746390
+20. *Person Identification from Pose Estimates in Sign Language.* LREC-COLING 2024 sign-language workshop. https://aclanthology.org/2024.signlang-1.2/
+21. Shen et al. *Cross-View Isolated Sign Language Recognition via View Synthesis and Feature Disentanglement.* ICCV 2025.
+22. *MM-WLAuslan: Multi-View Multi-Modal Word-Level Australian Sign Language Recognition Dataset.* NeurIPS 2024 Datasets & Benchmarks.
+23. *What Does It Take to Build a Performant Selective Classifier?* NeurIPS 2025.
 
 ## 17. Open questions and decision log
 
@@ -316,7 +337,7 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 | Q4 | Glasses test-set size (§8.2) and which contacts can participate | Author | Nov 22 |
 | Q5 | Confirm Kaggle ISLR data-use terms allow academic training use | Author | Before using Kaggle data for training |
 | Q6 | Does the community DAT wrapper deliver raw frames to JS on iOS with HSTN? **Answered (glasses spike, 2026-11-14):** not natively (photo loop ~1 fps). A small `patch-package` patch exports stream frames at ~14 fps, and R7 passes. See the decision log | Author (hardware spike) | Done |
-| Q7 | Which model is served for E4 and the demo? `transformer-hpl-vidaug-v1` beats `transformer-hpl-v1` on every condition, and the Kaggle-ISLR-1st architecture fine-tuned from its (consented, MIT) Kaggle weights beats both (`docs/results/retrain/summary.md`). It is currently labeled comparison-only, and serving it also depends on Q5 | Author + ML teammate | Before E4 |
+| Q7 | Which model is served for E4 and the demo? `transformer-hpl-vidaug-v1` beats `transformer-hpl-v1` on every condition, and the Kaggle-ISLR-1st architecture fine-tuned from its (consented, MIT) Kaggle weights beats both (`docs/results/retrain/summary.md`). It is currently labeled comparison-only, and serving it also depends on Q5. **Answered 2026-12-05 (author): serve `transformer-hpl-vidaug-v1` with τ 0.9530; see the decision log** | Author + ML teammate | Before E4 |
 | Q8 | Does the IRB question (Q2) need to cover the ML teammate as study personnel if he records or handles glasses test data? | Author → Dr. Zhou | With Q2 |
 
 **Decided (2026-11-07)**
@@ -345,3 +366,5 @@ This PRD was drafted with the help of Claude (Anthropic) via Claude Code, workin
 - **Fingerspelling dataset (2026-11-15, author decision, stretch; deferred the same day, nothing downloaded):** FSboard (Google/DPAN; arXiv 2407.15806; Kaggle `googleai/fsboard`). License CC BY 4.0. Consent basis: 147 paid Deaf signers who consented to their videos being published for a public dataset, with identifiable faces. Splits are signer- and phrase-disjoint (117/15/15 signers). Its terms ask that faces be blurred in any published example and that no one try to identify signers. The videos are portrait phone selfie video (about 1944×2592), so record frame shape as for any new dataset. Storage follows CC BY 4.0, but data still stays outside the repo (AGENTS.md).
 - **Full-vocabulary results (2026-11-16, `docs/results/full_vocab/`)**: `transformer-hpl-full-v1` (v1 recipe, 2,731 signs) gets 63.8% top-1 on all test signers' clips, but answers on only 25% of them at 95% val precision. On the 250 signs' test clips, scoring only those 250 signs, it is +1.5 points over v1 (CI +0.3 to +2.8). With its own 2,731-way output it is −16.1 points (CI −17.8 to −14.5), because outside signs now compete. The 250-sign model stays the headline. Serving the full model is part of Q7.
 - **Merged-variant vocabulary (2026-11-17, author request; `docs/results/full_vocab/`)**: an extra full-vocabulary model with ASL Citizen variants merged into one class per base gloss (SAIL1 + SAIL2 -> SAIL; 2,300 classes, `asl_ml.vocab --all --merge-variants`), since variants speak the same English word. Test top-1 66.3% (vs 63.8% for 2,731 classes) and 30% coverage at 95% val precision (vs 25%). The 2,731-class protocol stays the one reported against the ASL Citizen baselines; the 250-sign model stays the served headline. Full-vocabulary training now uses 2 DataLoader workers (~21x faster epochs, same results).
+- **Portrait condition and aspect-aware training (2026-12-05, `docs/results/aspect_train/`)**: `glasses_like_portrait` (frames padded to 9:16 before the glasses-like warp) costs vidaug-v1 43 points top-1 without correction and 7 with `ASL_ASPECT_REF=4:3` (77.2%). Training on portrait clips (`vidaug-portrait-v1`) matches vidaug-v1 once corrected; adding random frame shape and 3D view augmentation (`vidaug-aspect-v1`) is 5.8 points worse corrected. **Keep the server-side correction; neither new model is a serving candidate.** A τ chosen on clean + glasses-like val sets (vidaug-v1, MSP, signer-robust rule: 0.9530) keeps ≥ 95% precision on clean, `glasses_like` and corrected portrait test conditions (coverage 61%, 44%, 51%); the clean-val τ does not (86% on `glasses_like`). No new dataset.
+- **Served model (2026-12-05, author decision, answers Q7)**: `transformer-hpl-vidaug-v1` replaces `transformer-hpl-v1`. It is better on every test condition (`docs/results/e3/`, `docs/results/aspect_train/`) and is already a servable artifact. Its `confidence_threshold` is 0.9530: MSP, signer-robust rule, chosen on clean + `glasses_like` + corrected-portrait val, which keeps ≥ 95% test precision on all three conditions. The score is still MSP, so the contract is unchanged. Kaggle-ISLR-1st stays a comparison model (export and Q5 open). The previous config is kept beside the artifact as `config.before-shift-tau.json`.

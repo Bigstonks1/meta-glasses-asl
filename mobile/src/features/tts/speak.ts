@@ -13,7 +13,7 @@ export function speak(text: string, now: () => number = Date.now, timeoutMs = 30
       clearTimeout(timer);
       resolve(value);
     };
-    Speech.stop();
+    void Speech.stop();
     Speech.speak(text, {
       language: 'en-US',
       onStart: () => finish(now()),

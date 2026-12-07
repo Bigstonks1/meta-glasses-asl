@@ -5,13 +5,14 @@ import io
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from helpers import FIXTURE_MODEL, meta_part
+from helpers import FIXTURE_MODEL, landmarks_body, meta_part
 from PIL import Image
 from test_debug_view import RecordingViewer
 
 from asl_ml import landmarks
 from asl_ml.aspect_eval import hand_frame_ratio, portrait_window
 from asl_ml.preprocess import correct_aspect, parse_aspect
+from asl_server.inference import RecognitionService
 from asl_server.main import create_app
 
 
@@ -168,3 +169,29 @@ def test_hand_frame_ratio():
     lm = _clip(np.full(21, 0.5), t=4)
     lm.xyz[2:, HAND] = np.nan
     assert hand_frame_ratio([lm, _clip(np.full(21, 0.5), t=4)]) == pytest.approx(6 / 8)
+
+
+def test_landmarks_route_corrects_with_source_resolution(tmp_path, monkeypatch):
+    seen = []
+    real = RecognitionService._classify
+
+    def spy(self, lm, *args, **kwargs):
+        seen.append(lm.xyz.copy())
+        return real(self, lm, *args, **kwargs)
+
+    monkeypatch.setattr(RecognitionService, "_classify", spy)
+    c = TestClient(
+        create_app(
+            model_dir=str(FIXTURE_MODEL),
+            api_key="",
+            telemetry_log=tmp_path / "latency.jsonl",
+            landmarks="stub",
+            aspect_ref="4:3",
+        )
+    )
+    for extra in ({}, {"source_resolution": [360, 640]}, {"source_resolution": [640, 480]}):
+        r = c.post("/v1/recognize/landmarks", json=landmarks_body(x=0.3, **extra))
+        assert r.status_code == 200
+    plain, portrait, reference = seen
+    assert not np.allclose(plain, portrait, equal_nan=True)
+    np.testing.assert_array_equal(plain, reference)

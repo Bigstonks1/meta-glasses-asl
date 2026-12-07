@@ -1,12 +1,8 @@
 import { fakeServer } from '../../../test/fakeServer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { loadSettings, normalizeServerUrl, saveSettings, validateServerUrl } from '../settings';
+import { DEFAULT_SETTINGS, loadSettings, normalizeServerUrl, phoneModel, saveSettings, validateServerUrl } from '../settings';
 import { testConnection } from '../testConnection';
-
-jest.mock('@react-native-async-storage/async-storage', () =>
-  jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
-);
 
 describe('server address', () => {
   it('accepts a bare LAN address and adds http://', () => {
@@ -30,6 +26,35 @@ describe('capture window', () => {
     expect(old.windowMs).toBe(2500);
     await saveSettings({ ...old, windowMs: 5500 });
     expect((await loadSettings()).windowMs).toBe(5500);
+  });
+});
+
+describe('stored settings', () => {
+  it('replaces each invalid or unknown stored value with its default and keeps the valid ones', async () => {
+    await AsyncStorage.setItem(
+      'glasssign.settings.v1',
+      JSON.stringify({
+        serverUrl: 'http://192.168.0.15:8001',
+        source: 'webcam',
+        windowMs: '5500',
+        network: 'hotspot',
+        apiKey: 42,
+        transport: 'websocket',
+        classifier: 'phone_fp16',
+      }),
+    );
+
+    const loaded = await loadSettings();
+
+    expect(loaded).toEqual({ ...DEFAULT_SETTINGS, serverUrl: 'http://192.168.0.15:8001', network: 'hotspot', transport: 'websocket' });
+    expect(DEFAULT_SETTINGS.classifier).toBe('laptop');
+    expect(DEFAULT_SETTINGS.transport).toBe('http');
+  });
+
+  it('falls back to the defaults for a value that is not JSON', async () => {
+    await AsyncStorage.setItem('glasssign.settings.v1', '{not json');
+
+    expect(await loadSettings()).toEqual(DEFAULT_SETTINGS);
   });
 });
 
@@ -62,5 +87,20 @@ describe('test connection', () => {
     const check = await testConnection('http://10.0.2.2:8001', '', down);
     expect(check.ok).toBe(false);
     expect(check.text).toContain("Can't reach http://10.0.2.2:8001");
+  });
+});
+
+describe('recognition on the phone', () => {
+  const phone = { ...DEFAULT_SETTINGS, inference: 'device_landmarks' as const };
+
+  it('runs the picked model when the phone computes the landmarks', () => {
+    expect(phoneModel({ ...phone, classifier: 'phone_fp32' })).toBe('fp32');
+    expect(phoneModel({ ...phone, classifier: 'phone_int8' })).toBe('int8');
+    expect(phoneModel({ ...phone, classifier: 'laptop' })).toBeNull();
+  });
+
+  it('leaves the sign to the laptop when the laptop computes landmarks or saves them for the test set', () => {
+    expect(phoneModel({ ...DEFAULT_SETTINGS, classifier: 'phone_fp32' })).toBeNull();
+    expect(phoneModel({ ...phone, classifier: 'phone_fp32', storeLandmarks: true })).toBeNull();
   });
 });

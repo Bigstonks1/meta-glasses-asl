@@ -1,0 +1,107 @@
+# EAS Build upload rules. EAS reads only this file (not the .gitignore files) when it exists.
+# Same as .gitignore, except: the sign classifier IS uploaded, for the standalone build
+# (author-approved 2026-12-06), and only mobile/ is needed to build the app.
+
+# --- Data & models: NEVER commit (ASL Citizen license forbids redistribution) ---
+data/
+artifacts/
+*.mp4
+*.mov
+*.avi
+*.webm
+*.npy
+*.npz
+*.parquet
+*.h5
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.tflite
+*.mlmodel
+*.mlpackage/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.ipynb_checkpoints/
+
+# --- Node / Expo ---
+node_modules/
+.expo/
+dist/
+web-build/
+mobile/ios/
+mobile/android/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.keystore
+
+# --- Env & secrets ---
+.env
+.env.*
+!.env.example
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# --- Claude Code local settings ---
+.claude/settings.local.json
+
+# --- Tool output ---
+.playwright-mcp/
+
+# mobile/.gitignore
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+.env*.local
+*.tsbuildinfo
+/mobile/ios
+/mobile/android
+/mobile/playwright-report
+/mobile/playwright-report-real
+/mobile/test-results
+/mobile/test-results-real
+/mobile/blob-report
+/mobile/coverage
+/mobile/.mock
+/mobile/.screens
+/mobile/modules/phone-classifier/ios/onnxruntime.xcframework/
+
+# Not needed to build the app (docs/research is never uploaded)
+/docs/
+/backend/
+/scripts/
+/mobile/docs/
+/mobile/e2e/
+/mobile/.maestro/
+
+# The sign classifier: placed by asl_ml.onnx_export --bundle-to, never committed
+!/mobile/assets/models/classifier/*/model.onnx

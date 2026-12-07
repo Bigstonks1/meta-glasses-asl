@@ -1,4 +1,5 @@
-"""Dev-only live debug window: what the model received for the latest /v1/recognize/frames.
+"""Dev-only live debug window: what the model received for the latest push recognition
+(/v1/recognize/frames, or a window session finished with /v1/sessions/{id}/recognize).
 
 Enabled only by ASL_DEBUG_VIEW=1 (read once by create_app). Off: no thread, no window, no cost.
 
@@ -58,6 +59,7 @@ class DebugPayload:
     fps: float
     keypoint_indices: np.ndarray  # (K,) model keypoint -> 543-point layout
     confidence_threshold: float
+    device_landmarks: Landmarks | None = None  # POST /v1/debug/compare: drawn in white
 
 
 @dataclass
@@ -96,7 +98,7 @@ class Timeline:
         self.segments += p.segments
         self.total_segments += len(p.segments)
         self.latest = p
-        if p.images:
+        if p.images or (p.landmarks is not None and len(p.landmarks)):
             self.last = p
         if not p.ended:
             self.chunks += 1
@@ -288,9 +290,15 @@ def frames_pane(p: DebugPayload, i: int, conns) -> np.ndarray:
 
     from asl_ml.view import render
 
-    frame = _bgr(p.trace.images[i])  # native size: what the server received
+    if p.trace.images:
+        frame = _bgr(p.trace.images[i])  # native size: what the server received
+    else:  # device landmarks: no frames reached the server
+        frame = np.full((PANE, round(PANE * 9 / 16), 3), 32, np.uint8)
     h, w = frame.shape[:2]
     render(frame, p.trace.landmarks.xyz[i], conns, w, h)
+    device = getattr(p, "device_landmarks", None)
+    if device is not None:
+        render(frame, device.xyz[i], conns, w, h, color=(255, 255, 255))
     lm = p.trace.landmarks
     hands = [
         name
@@ -301,7 +309,7 @@ def frames_pane(p: DebugPayload, i: int, conns) -> np.ndarray:
     _text(
         frame,
         [
-            f"frame {i + 1}/{len(lm)}   {w}x{h}",
+            f"frame {i + 1}/{len(lm)}   {f'{w}x{h}' if p.trace.images else 'device landmarks'}",
             f"t={t} ms",
             f"hands: {' + '.join(hands) if hands else 'none'}",
         ],

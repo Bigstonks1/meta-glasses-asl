@@ -29,7 +29,15 @@ const outcome = (tts?: number): RecognitionOutcome => ({
   },
 });
 
-const valid = (n: number, e2eMs: number): Trial => ({ n, at: 0, source: 'mock', network: 'wifi', e2eMs, serverMs: 100 });
+const valid = (n: number, e2eMs: number): Trial => ({
+  n,
+  at: 0,
+  source: 'mock',
+  network: 'wifi',
+  modelId: 'transformer-onnx-int8',
+  e2eMs,
+  serverMs: 100,
+});
 
 describe('median and percentile', () => {
   it('handles empty, odd, and even inputs', () => {
@@ -53,6 +61,7 @@ describe('trials', () => {
       n: 1,
       network: 'hotspot',
       status: 'recognized',
+      modelId: 'test-model',
       e2eMs: 600, // 4100 - 3500
       serverMs: 340,
       networkMs: 60, // (4000 - 3600) - 340
@@ -72,11 +81,11 @@ describe('trials', () => {
     expect(s.stages.server).toBe(100);
   });
 
-  it('exports a CSV with the session id on every row and escapes errors', () => {
+  it('exports a CSV with the session id and model on every row and escapes errors', () => {
     const csv = toCsv([valid(1, 512.34), trialFromError(2, 'bad, "quoted"', 'mock', 'tunnel', 9)], 'batch-1');
     const lines = csv.split('\n');
     expect(lines[0].startsWith('session_id,trial,capture_end_ms_epoch,source,network')).toBe(true);
-    expect(lines[1]).toContain('batch-1,1,0,mock,wifi,,,512.3,100');
+    expect(lines[1]).toContain('batch-1,1,0,mock,wifi,,transformer-onnx-int8,,512.3,100');
     expect(lines[2]).toContain('"bad, ""quoted"""');
     expect(lines).toHaveLength(3);
   });

@@ -12,7 +12,7 @@ import { GlassesPreview } from '../recognize/GlassesPreview';
 import { Capturing, RecordingBanner } from '../recognize/RecognizeScreen';
 import { STATUS_LABEL } from '../recognize/describeResult';
 import { useRecognize } from '../recognize/useRecognize';
-import type { Settings } from '../settings/settings';
+import { phoneModel as phoneModelOf, type Settings } from '../settings/settings';
 import { uuidv4 } from '../telemetry/uuid';
 import {
   type Network,
@@ -33,6 +33,8 @@ import {
 export type Batch = { id: string; target: number; trials: Trial[] };
 
 export const newBatch = (target = 50): Batch => ({ id: uuidv4(), target, trials: [] });
+
+const NETWORKS = ['wifi', 'hotspot', 'tunnel', 'unknown'] as const satisfies readonly Network[];
 
 const NETWORK_LABELS: Record<Network, string> = {
   wifi: 'Wi-Fi',
@@ -56,10 +58,13 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
     () => createSource(settings.source, () => cameraRef.current, settings.mockSet, settings.glassesResolution),
     [settings.source, settings.mockSet, settings.glassesResolution],
   );
+  const phoneModel = phoneModelOf(settings);
   const { state, toggle } = useRecognize(client, getSource, batch.id, {
     network: settings.network,
     maxWindowMs: settings.windowMs,
     storeLandmarks: settings.storeLandmarks,
+    inference: settings.inference,
+    phoneModel,
     onSettled: (settled) =>
       setBatch((b) => {
         const n = b.trials.length + 1;
@@ -74,7 +79,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
   const insets = useSafeAreaInsets();
 
   const live = state.phase === 'capturing';
-  const working = state.phase === 'sending' || !!state.speaking;
+  const working = state.phase === 'sending' || state.phase === 'answered';
   const busy = live || working;
   const summary = summarize(batch.trials);
   const done = summary.valid >= batch.target;
@@ -87,7 +92,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
     ? 'Finish now'
     : state.phase === 'sending'
       ? 'Working'
-      : state.speaking
+      : state.phase === 'answered'
         ? 'Speaking'
         : `Run trial ${batch.trials.length + 1}`;
   const csv = () => toCsv(batch.trials, batch.id);
@@ -110,7 +115,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
         {settings.storeLandmarks ? <RecordingBanner /> : null}
         {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
         {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
-        {live ? (
+        {state.phase === 'capturing' ? (
           <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
         ) : (
           <>
@@ -120,7 +125,8 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
               </Text>
               <Text style={styles.text}>
                 One tap per trial; the window closes on its own after 2.5 s. Each trial times sign end to
-                speech and logs it on the server. Input: {SOURCE_LABELS[settings.source]} (change it in Settings).
+                speech and logs it {phoneModel ? 'on the phone' : 'on the server'}. Input: {SOURCE_LABELS[settings.source]}.
+                Recognized {phoneModel ? `on the phone (${phoneModel})` : 'on the laptop'}. Change both in Settings.
                 The study needs at least 50 valid trials.
               </Text>
             </View>
@@ -143,7 +149,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
                 </Text>
               ) : null}
               <Text testID="stage-medians" style={styles.text}>
-                Median server {millis(summary.stages.server)} (decode {millis(summary.stages.decode)}, landmarks{' '}
+                Median {phoneModel ? 'phone' : 'server'} {millis(summary.stages.server)} (decode {millis(summary.stages.decode)}, landmarks{' '}
                 {millis(summary.stages.landmarks)}, model {millis(summary.stages.inference)}), network{' '}
                 {millis(summary.stages.network)}
               </Text>
@@ -153,7 +159,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
               <Text testID="trial-error" style={styles.error}>
                 Trial {batch.trials.length} failed and is not counted: {state.error}
               </Text>
-            ) : state.notice ? (
+            ) : state.phase === 'idle' && state.notice ? (
               <Text testID="notice-text" style={styles.text}>
                 {state.notice}
               </Text>
@@ -162,7 +168,7 @@ export function TrialsScreen({ client, settings, batch, setBatch, onNetworkChang
             <View style={styles.block}>
               <Text style={styles.label}>Network</Text>
               <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Network">
-                {(Object.keys(NETWORK_LABELS) as Network[]).map((n) => (
+                {NETWORKS.map((n) => (
                   <Pressable
                     key={n}
                     testID={`network-${n}`}

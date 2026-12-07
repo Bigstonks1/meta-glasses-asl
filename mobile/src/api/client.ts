@@ -14,7 +14,13 @@ export type StreamSessionRequest = components['schemas']['StreamSessionRequest']
 export type StreamSession = components['schemas']['StreamSession'];
 export type StreamChunkMeta = components['schemas']['StreamChunkMeta'];
 export type StreamChunkResult = components['schemas']['StreamChunkResult'];
+export type WindowFinishMeta = components['schemas']['WindowFinishMeta'];
 export type Segment = components['schemas']['Segment'];
+export type LandmarkFrame = components['schemas']['LandmarkFrame'];
+export type LandmarksRequest = components['schemas']['LandmarksRequest'];
+export type StreamLandmarksChunk = components['schemas']['StreamLandmarksChunk'];
+export type DebugCompareMeta = components['schemas']['DebugCompareMeta'];
+export type DebugCompareResult = components['schemas']['DebugCompareResult'];
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 
@@ -142,6 +148,77 @@ export async function postStreamChunk(
   );
   if (!data) throw new ApiError(describeError(error, response.status), response.status);
   return { result: data, payloadBytes };
+}
+
+/** POST /v1/sessions/{id}/recognize as multipart: the last frames of a window session; ends the session. */
+export async function finishWindowSession(
+  client: ApiClient,
+  sessionId: string,
+  meta: WindowFinishMeta,
+  frames: FrameUpload[],
+  timeoutMs = 20000,
+): Promise<{ result: RecognitionResult; payloadBytes?: number }> {
+  const { form, payloadBytes } = await framesForm(meta, frames);
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.POST('/v1/sessions/{session_id}/recognize', {
+      params: { path: { session_id: sessionId } },
+      body: { meta, frames: frames.map((f) => f.uri) },
+      bodySerializer: () => form,
+      signal,
+    }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return { result: data, payloadBytes };
+}
+
+/** POST /v1/recognize/landmarks: classify landmarks computed on the device. */
+export async function recognizeLandmarks(
+  client: ApiClient,
+  body: LandmarksRequest,
+  timeoutMs = 20000,
+): Promise<{ result: RecognitionResult; payloadBytes: number }> {
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.POST('/v1/recognize/landmarks', { body, signal }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return { result: data, payloadBytes: JSON.stringify(body).length };
+}
+
+/** POST /v1/sessions/{id}/landmarks: the next chunk as device landmarks. A 404 means the session expired. */
+export async function postStreamLandmarks(
+  client: ApiClient,
+  sessionId: string,
+  body: StreamLandmarksChunk,
+  timeoutMs = 20000,
+): Promise<{ result: StreamChunkResult; payloadBytes: number }> {
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.POST('/v1/sessions/{session_id}/landmarks', {
+      params: { path: { session_id: sessionId } },
+      body,
+      signal,
+    }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return { result: data, payloadBytes: JSON.stringify(body).length };
+}
+
+/** POST /v1/debug/compare: the window's JPEGs plus the device's landmarks, one per JPEG. */
+export async function debugCompare(
+  client: ApiClient,
+  meta: DebugCompareMeta,
+  frames: FrameUpload[],
+  timeoutMs = 30000,
+): Promise<DebugCompareResult> {
+  const { form } = await framesForm(meta, frames);
+  const { data, error, response } = await withTimeout(timeoutMs, (signal) =>
+    client.POST('/v1/debug/compare', {
+      body: { meta, frames: frames.map((f) => f.uri) },
+      bodySerializer: () => form,
+      signal,
+    }),
+  );
+  if (!data) throw new ApiError(describeError(error, response.status), response.status);
+  return data;
 }
 
 /** DELETE /v1/sessions/{id}: stops listening; `segments` holds a sign still in progress, if any. */

@@ -32,9 +32,11 @@ const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __spo
 
 /** Taps Listen, ends the window early, and returns the server's JSON answer. */
 async function recognizeOnce(page: Page) {
-  const response = page.waitForResponse((r) => r.url().endsWith('/v1/recognize/frames'));
+  const response = page.waitForResponse((r) => /\/v1\/sessions\/[^/]+\/recognize$/.test(r.url()));
+  const chunk = page.waitForRequest((r) => /\/v1\/sessions\/[^/]+\/frames$/.test(r.url()));
   await page.getByTestId('listen-button').click();
   await expect(page.getByTestId('recognizing')).toBeVisible();
+  await chunk;
   await page.getByTestId('listen-button').click();
   const r = await response;
   return { status: r.status(), body: await r.json() };
@@ -93,8 +95,10 @@ test('401: a server with ASL_API_KEY asks for the key, and works once it is ente
   await openWith(page, { serverUrl: REAL.keyed });
   await expect(page.getByTestId('health-status')).toContainText('Check API key in Settings');
 
-  const { status } = await recognizeOnce(page);
-  expect(status).toBe(401);
+  // The window session is refused as the window opens, before the wearer signs.
+  const refused = page.waitForResponse((r) => r.url().endsWith('/v1/sessions'));
+  await page.getByTestId('listen-button').click();
+  expect((await refused).status()).toBe(401);
   await expect(page.getByTestId('error-text')).toContainText('Check the API key in Settings');
   expect(await spoken(page)).toEqual([]);
 

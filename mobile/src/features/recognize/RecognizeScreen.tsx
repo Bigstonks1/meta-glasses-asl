@@ -1,16 +1,22 @@
 import type { CameraView } from 'expo-camera';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ApiClient, LatencyReport, RecognitionResult } from '../../api/client';
+import { httpChannel, socketChannel } from '../../api/sessionChannel';
+import { describeComparison } from '../../ondevice/deviceRecognition';
+import { LandmarkOverlay, LandmarkPanel } from '../../ondevice/LandmarkOverlay';
+import { useLastComparison } from '../../ondevice/latestDetection';
 import { createSource } from '../../sources';
 import { SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
+import { useFadeIn } from '../../ui/useFadeIn';
+import { useNow } from '../../ui/useNow';
 import { useReduceMotion } from '../../ui/useReduceMotion';
 import { HEALTH_TEXT, type HealthState, useHealth } from '../health/useHealth';
-import type { Settings } from '../settings/settings';
-import { AlwaysListening, AlwaysToggle, stopNotice } from '../stream/AlwaysListeningView';
+import { type Inference, phoneModel as phoneModelOf, type Settings } from '../settings/settings';
+import { AlwaysListening, AlwaysToggle, stopNotice, whereFramesGo } from '../stream/AlwaysListeningView';
 import { useAlwaysListening } from '../stream/useAlwaysListening';
 import { CameraPreview } from './CameraPreview';
 import { GlassesPreview } from './GlassesPreview';
@@ -36,39 +42,55 @@ const HEALTH_DOT: Record<HealthState, string> = {
 };
 
 export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, onOpenTrials }: Props) {
-  const health = useHealth(client);
+  const phoneModel = phoneModelOf(settings);
+  const health = useHealth(client, phoneModel === null);
+  const headerText = phoneModel ? `On phone (${phoneModel})` : HEALTH_TEXT[health.state];
   const cameraRef = useRef<CameraView>(null);
   const getSource = useCallback(
     () => createSource(settings.source, () => cameraRef.current, settings.mockSet, settings.glassesResolution),
     [settings.source, settings.mockSet, settings.glassesResolution],
   );
+  const channel = useMemo(
+    () =>
+      settings.transport === 'websocket'
+        ? socketChannel({ baseUrl: settings.serverUrl, apiKey: settings.apiKey })
+        : httpChannel(client),
+    [settings.transport, settings.serverUrl, settings.apiKey, client],
+  );
   const { state, toggle } = useRecognize(client, getSource, sessionId, {
+    channel,
     network: settings.network,
     maxWindowMs: settings.windowMs,
     storeLandmarks: settings.storeLandmarks,
+    inference: settings.inference,
+    debugCompare: settings.debugCompare,
+    phoneModel,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
     },
   });
   // Always-on listening (FR12): off on every launch; push-to-recognize is disabled while it is on.
-  const always = useAlwaysListening(client, getSource, sessionId, settings.network);
+  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference, channel, phoneModel);
+  const overlay = settings.inference === 'device_landmarks' && settings.landmarkOverlay && Platform.OS !== 'web';
+  const comparison = useLastComparison();
   const streamOn = always.on;
   const [signerOpen, setSignerOpen] = useState(false);
   const pushLive = state.phase === 'capturing';
   const live = pushLive || streamOn; // the violet camera-on look
-  const working = state.phase === 'sending' || !!state.speaking;
+  const working = state.phase === 'sending' || state.phase === 'answered';
   const busy = live || working;
-  const retry = state.phase === 'error' || (state.phase === 'done' && state.result?.status !== 'recognized');
+  const retry = state.phase === 'error' || (state.phase === 'done' && state.result.status !== 'recognized');
   const listenLabel = pushLive
     ? 'Finish now'
     : state.phase === 'sending'
       ? 'Working'
-      : state.speaking
+      : state.phase === 'answered'
         ? 'Speaking'
         : retry
           ? 'Try again'
           : 'Listen';
+  const shown = state.phase === 'answered' || state.phase === 'done' ? state.result : undefined;
   const insets = useSafeAreaInsets();
 
   return (
@@ -81,12 +103,14 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
           <Pressable
             testID="health-status"
             accessibilityRole="button"
-            accessibilityLabel={`${HEALTH_TEXT[health.state]}. Tap to check again.`}
+            accessibilityLabel={phoneModel ? `Recognizing on the phone, ${phoneModel} model.` : `${headerText}. Tap to check again.`}
             onPress={health.refresh}
             style={styles.headerButton}
           >
-            <View style={[styles.dot, { backgroundColor: HEALTH_DOT[health.state] }]} />
-            <Text style={[styles.headerText, live && styles.onLive]}>{HEALTH_TEXT[health.state]}</Text>
+            <View style={[styles.dot, { backgroundColor: phoneModel ? color.ok : HEALTH_DOT[health.state] }]} />
+            <Text style={[styles.headerText, styles.statusText, live && styles.onLive]} numberOfLines={1}>
+              {headerText}
+            </Text>
           </Pressable>
           <View style={styles.headerLinks}>
             <Pressable
@@ -113,37 +137,53 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
 
       <ScrollView contentContainerStyle={styles.body}>
         {settings.storeLandmarks ? <RecordingBanner /> : null}
-        {settings.source === 'phone_camera' && Platform.OS !== 'web' ? <CameraPreview cameraRef={cameraRef} /> : null}
-        {settings.source === 'glasses' && Platform.OS !== 'web' ? <GlassesPreview /> : null}
+        {settings.source === 'phone_camera' && Platform.OS !== 'web' ? (
+          <CameraPreview cameraRef={cameraRef}>{overlay ? <LandmarkOverlay /> : null}</CameraPreview>
+        ) : null}
+        {settings.source === 'glasses' && Platform.OS !== 'web' ? (
+          <GlassesPreview>{overlay ? <LandmarkOverlay /> : null}</GlassesPreview>
+        ) : null}
+        {settings.source === 'mock' && overlay ? <LandmarkPanel /> : null}
         {streamOn ? (
-          <AlwaysListening state={always.state} />
-        ) : pushLive ? (
-          <Capturing startedAt={state.startedAt} windowMs={settings.windowMs} saving={settings.storeLandmarks} />
+          <AlwaysListening state={always.state} inference={settings.inference} onPhone={phoneModel !== null} />
+        ) : state.phase === 'capturing' ? (
+          <Capturing
+            startedAt={state.startedAt}
+            windowMs={settings.windowMs}
+            saving={settings.storeLandmarks}
+            inference={settings.inference}
+            onPhone={phoneModel !== null}
+          />
         ) : state.phase === 'sending' ? (
-          <Hero lead="Frames sent. Waiting for the server." hero="Reading the sign" />
+          <Hero lead={phoneModel ? 'Recognizing on the phone.' : 'Frames sent. Waiting for the server.'} hero="Reading the sign" />
         ) : state.phase === 'error' ? (
           <Hero
             lead="Couldn't get a result. Nothing was spoken."
-            hero={state.error ?? 'Something went wrong.'}
+            hero={state.error}
             foot="Tap Try again to listen for the sign again."
             small
             testID="error-text"
           />
-        ) : state.phase === 'done' && state.result ? (
+        ) : state.phase === 'answered' || state.phase === 'done' ? (
           <Result
             key={state.result.request_id}
             result={state.result}
-            latency={state.latency}
-            fps={state.fps}
+            latency={state.phase === 'done' ? state.latency : undefined}
+            fps={state.phase === 'done' ? state.fps : undefined}
             onShowSigner={() => setSignerOpen(true)}
           />
         ) : (
           <Hero
-            lead={stopNotice(always.state) ?? state.notice ?? 'Tap Listen, then ask the signer for one sign.'}
-            leadTestID={stopNotice(always.state) || state.notice ? 'notice-text' : undefined}
+            lead={stopNotice(always.state) ?? (state.phase === 'idle' ? state.notice : undefined) ?? 'Tap Listen, then ask the signer for one sign.'}
+            leadTestID={stopNotice(always.state) || (state.phase === 'idle' && state.notice) ? 'notice-text' : undefined}
             hero="Ready"
           />
         )}
+        {settings.inference === 'device_landmarks' && settings.debugCompare && comparison ? (
+          <Text testID="compare-line" style={styles.debug}>
+            {describeComparison(comparison)}
+          </Text>
+        ) : null}
       </ScrollView>
 
       <View style={styles.footer}>
@@ -175,7 +215,7 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
           Input: {SOURCE_LABELS[settings.source]}. Recognizes about 250 single signs. Not a substitute for an interpreter.
         </Text>
       </View>
-      {signerOpen && state.result ? <SignerView result={state.result} onClose={() => setSignerOpen(false)} /> : null}
+      {signerOpen && shown ? <SignerView result={shown} onClose={() => setSignerOpen(false)} /> : null}
     </View>
   );
 }
@@ -225,17 +265,18 @@ export function Capturing({
   startedAt,
   windowMs = MAX_WINDOW_MS,
   saving = false,
+  inference = 'server',
+  onPhone = false,
 }: {
   startedAt?: number;
   windowMs?: number;
   saving?: boolean;
+  inference?: Inference;
+  /** The phone recognizes the sign: nothing goes to the laptop. */
+  onPhone?: boolean;
 }) {
   const reduceMotion = useReduceMotion();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(id);
-  }, []);
+  const now = useNow(100);
   // No startedAt yet: the camera is still starting (the glasses take ~1-2 s), so the clock hasn't begun.
   const remaining = startedAt === undefined ? windowMs : Math.max(0, windowMs - (now - startedAt));
 
@@ -243,8 +284,8 @@ export function Capturing({
     <View style={styles.heroBlock} testID="recognizing" accessibilityLiveRegion="assertive">
       <Text style={[styles.lead, styles.onLive]}>
         {saving
-          ? 'The camera is on. Frames go to your laptop and are not saved; their landmarks are saved for the test set.'
-          : 'The camera is on. Frames go to your laptop and are not saved.'}
+          ? `The camera is on. ${whereFramesGo(inference)} Their landmarks are saved for the test set.`
+          : `The camera is on. ${onPhone ? 'Frames stay on the phone and are not saved.' : whereFramesGo(inference)}`}
       </Text>
       <Text style={[styles.hero, styles.onLive]}>Recognizing</Text>
       <Text style={[styles.lead, styles.onLive]}>
@@ -273,14 +314,7 @@ function Result({
   onShowSigner: () => void;
 }) {
   const reduceMotion = useReduceMotion();
-  const [opacity] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    Animated.timing(opacity, {
-      toValue: 1,
-      duration: reduceMotion ? 0 : 220,
-      useNativeDriver: Platform.OS !== 'web',
-    }).start();
-  }, [opacity, reduceMotion]);
+  const opacity = useFadeIn(reduceMotion);
   const unsure = result.status !== 'recognized';
   const hint = resultHint(result);
 
@@ -416,7 +450,7 @@ const styles = StyleSheet.create({
     color: color.ink,
     paddingVertical: space.s,
   },
-  headerRight: { alignItems: 'flex-end' },
+  headerRight: { alignItems: 'flex-end', flexShrink: 1, marginLeft: space.m },
   headerLinks: { flexDirection: 'row', gap: space.l },
   headerButton: {
     minHeight: touch.min,
@@ -426,6 +460,7 @@ const styles = StyleSheet.create({
   },
   headerText: { fontFamily: font.text, fontSize: size.small, color: color.ink },
   link: { textDecorationLine: 'underline' },
+  statusText: { flexShrink: 1 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   body: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: space.l, paddingVertical: space.xl, gap: space.xl },
   heroBlock: { gap: space.m, maxWidth: 560, width: '100%', alignSelf: 'center' },

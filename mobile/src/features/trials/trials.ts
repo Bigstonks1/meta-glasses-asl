@@ -11,6 +11,8 @@ export type Trial = {
   source: FrameSourceKind;
   network: Network;
   requestId?: string;
+  /** The model that answered (server or phone). */
+  modelId?: string;
   status?: RecognitionResult['status'];
   /** Sign end to speech start: tts_start - capture_end. The O3 number. */
   e2eMs?: number;
@@ -35,6 +37,7 @@ export function trialFromOutcome(n: number, outcome: RecognitionOutcome, network
     source: l.source,
     network,
     requestId: r.request_id,
+    modelId: r.model_id,
     status: r.status,
     e2eMs: l.tts_start_ms_epoch !== undefined ? l.tts_start_ms_epoch - l.capture_end_ms_epoch : undefined,
     serverMs: r.timings.total_server_ms,
@@ -109,6 +112,7 @@ const COLUMNS: (keyof Trial)[] = [
   'source',
   'network',
   'requestId',
+  'modelId',
   'status',
   'e2eMs',
   'serverMs',
@@ -128,6 +132,7 @@ const HEADER = [
   'source',
   'network',
   'request_id',
+  'model_id',
   'status',
   'e2e_ms',
   'total_server_ms',
@@ -141,14 +146,14 @@ const HEADER = [
   'error',
 ];
 
-function cell(v: unknown): string {
+export function csvCell(v: unknown): string {
   if (v === undefined || v === null) return '';
   const s = typeof v === 'number' ? String(Math.round(v * 10) / 10) : String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export function toCsv(trials: Trial[], batchId: string): string {
-  const rows = trials.map((t) => [batchId, ...COLUMNS.map((c) => t[c])].map(cell).join(','));
+  const rows = trials.map((t) => [batchId, ...COLUMNS.map((c) => t[c])].map(csvCell).join(','));
   return [['session_id', ...HEADER].join(','), ...rows].join('\n');
 }
 

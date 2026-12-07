@@ -44,7 +44,8 @@ requests are serialized on it. On the dev laptop (CPU, 30 frames of 640x480) thi
 To see whether a failed recognition comes from landmark detection or from the model:
 
 ```bash
-ASL_DEBUG_VIEW=1 ASL_ASPECT_REF=4:3 ASL_MODEL_DIR=$ASL_ARTIFACTS_ROOT/models/transformer-hpl-v1 \n  uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
+ASL_DEBUG_VIEW=1 ASL_ASPECT_REF=4:3 ASL_MODEL_DIR=$ASL_ARTIFACTS_ROOT/models/transformer-hpl-vidaug-v1 \
+  uv run uvicorn asl_server.main:app --host 0.0.0.0 --port 8001
 ```
 
 After each `POST /v1/recognize/frames`, a window loops that request until the next one arrives:

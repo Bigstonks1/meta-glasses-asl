@@ -82,3 +82,17 @@ class WarmHolistic:
 
     def close(self) -> None:
         self._graph.close()
+
+
+class HolisticTracker:
+    """A graph of its own that keeps its tracking state between extract() calls, so a clip sent
+    in parts gives the same landmarks as extract() over the whole clip. Not thread-safe."""
+
+    def __init__(self):
+        self._graph = _new_graph()
+
+    def extract(self, frames_rgb: Iterable[np.ndarray], t_ms: Iterable[int]) -> Landmarks:
+        return _run(self._graph, frames_rgb, t_ms)
+
+    def close(self) -> None:
+        self._graph.close()

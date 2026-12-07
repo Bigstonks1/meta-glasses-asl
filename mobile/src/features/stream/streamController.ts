@@ -1,6 +1,5 @@
 import {
   ApiError,
-  type FrameUpload,
   type LatencyReport,
   type Segment,
   type StreamChunkMeta,
@@ -17,13 +16,14 @@ export const APP_MAX_SESSION_MS = 120_000;
 const CONTRACT_MAX_CHUNK_FRAMES = 60;
 const TOP_K = 3;
 
-export type StreamApi = {
+export type StreamApi<F extends Frame = Frame> = {
   createSession(body: StreamSessionRequest): Promise<StreamSession>;
+  /** Resolves with a null result when there was nothing to send (no body found in any frame). */
   postChunk(
     sessionId: string,
     meta: StreamChunkMeta,
-    frames: FrameUpload[],
-  ): Promise<{ result: StreamChunkResult; payloadBytes?: number }>;
+    frames: F[],
+  ): Promise<{ result: StreamChunkResult | null; payloadBytes?: number }>;
   endSession(sessionId: string): Promise<StreamChunkResult>;
   reportLatency(report: LatencyReport): Promise<void>;
 };
@@ -46,9 +46,9 @@ export type StreamState = {
   error?: string;
 };
 
-export type StreamDeps = {
-  api: StreamApi;
-  source: FrameSource;
+export type StreamDeps<F extends Frame = Frame> = {
+  api: StreamApi<F>;
+  source: FrameSource<F>;
   /** Queued speech: resolves with the epoch ms speech started (undefined if it never did). */
   speak: (text: string) => Promise<number | undefined>;
   /** App session id for telemetry (LatencyReport.session_id). */
@@ -68,7 +68,7 @@ export type StreamHandle = {
 };
 
 /** Measured fps of a chunk from its timestamps, clamped to the contract's (0, 60]. */
-function chunkFps(frames: Frame[], fallback: number): number {
+export function chunkFps(frames: Frame[], fallback: number): number {
   const span = frames.length > 1 ? (frames[frames.length - 1].t_ms - frames[0].t_ms) / 1000 : 0;
   const fps = span > 0 ? (frames.length - 1) / span : fallback;
   return Math.round(Math.min(60, Math.max(0.1, fps)) * 10) / 10;
@@ -90,7 +90,7 @@ function chunkFps(frames: Frame[], fallback: number): number {
  * returns is spoken. Every frame the source handed out is released (its temp
  * file deleted) after upload or when dropped.
  */
-export function startStreamSession(deps: StreamDeps): StreamHandle {
+export function startStreamSession<F extends Frame>(deps: StreamDeps<F>): StreamHandle {
   const now = deps.now ?? Date.now;
   const newId = deps.newId ?? (() => Math.random().toString(36).slice(2));
   const { api, source } = deps;
@@ -103,7 +103,7 @@ export function startStreamSession(deps: StreamDeps): StreamHandle {
   set({});
 
   let session: StreamSession | null = null;
-  let buffer: Frame[] = [];
+  let buffer: F[] = [];
   let closed = false; // no more frames are accepted once the last chunk is decided
   let sessionEpoch: number | undefined; // epoch ms of the session clock's t_ms = 0 (first frame)
   let seq = 0;
@@ -120,7 +120,7 @@ export function startStreamSession(deps: StreamDeps): StreamHandle {
   let finished: () => void = () => {};
   const done = new Promise<void>((resolve) => (finished = resolve));
 
-  const onFrame = (frame: Frame) => {
+  const onFrame = (frame: F) => {
     if (closed) {
       source.releaseFrames([frame]);
       return;
@@ -179,6 +179,7 @@ export function startStreamSession(deps: StreamDeps): StreamHandle {
     try {
       const { result, payloadBytes } = await api.postChunk(session.session_id, meta, frames);
       const received = now();
+      if (!result) return;
       if (!stopping) set({ signing: result.signing });
       handleSegments(
         { ...result, client_request_id: result.client_request_id ?? clientRequestId },
@@ -244,9 +245,9 @@ export function startStreamSession(deps: StreamDeps): StreamHandle {
     return stopping;
   }
 
-  (async () => {
+  void (async () => {
     try {
-      session = await api.createSession({ source: source.kind, fps: TARGET_FPS, top_k: TOP_K, client_session_id: newId() });
+      session = await api.createSession({ source: source.kind, fps: TARGET_FPS, top_k: TOP_K, store_landmarks: false, client_session_id: newId() });
       if (!stopRequested) {
         const info = await source.startStream(onFrame, (e) => void stop('error', e.message));
         fps = info.fps;

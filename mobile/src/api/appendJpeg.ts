@@ -9,6 +9,8 @@ import { File } from 'expo-file-system';
  */
 export async function appendJpeg(form: FormData, field: string, uri: string, name: string): Promise<number | undefined> {
   const file = new File(uri);
+  // expo-file-system's File implements Blob at runtime, but its type does not extend Blob.
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   form.append(field, file as unknown as Blob, name);
   return file.size ?? undefined;
 }

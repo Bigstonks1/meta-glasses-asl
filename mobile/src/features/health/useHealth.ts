@@ -14,8 +14,8 @@ export const HEALTH_TEXT: Record<HealthState, string> = {
 
 const POLL_MS = 15000;
 
-/** GET /v1/health on mount, every 15 s, and on demand. */
-export function useHealth(client: ApiClient): { state: HealthState; refresh: () => void } {
+/** GET /v1/health on mount, every 15 s, and on demand; never while `enabled` is false (the phone recognizes). */
+export function useHealth(client: ApiClient, enabled = true): { state: HealthState; refresh: () => void } {
   const [state, setState] = useState<HealthState>('checking');
 
   const check = useCallback(() => {
@@ -25,15 +25,17 @@ export function useHealth(client: ApiClient): { state: HealthState; refresh: () 
   }, [client]);
 
   useEffect(() => {
+    if (!enabled) return;
     check();
     const id = setInterval(check, POLL_MS);
     return () => clearInterval(id);
-  }, [check]);
+  }, [check, enabled]);
 
   const refresh = useCallback(() => {
+    if (!enabled) return;
     setState('checking');
     check();
-  }, [check]);
+  }, [check, enabled]);
 
   return { state, refresh };
 }

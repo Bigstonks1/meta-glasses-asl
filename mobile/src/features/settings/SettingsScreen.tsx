@@ -1,13 +1,22 @@
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect } from 'react';
+import { Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AVAILABLE_SOURCES } from '../../sources';
 import type { MockSet } from '../../sources/mock';
 import { type FrameSourceKind, GLASSES_RESOLUTIONS, type GlassesResolution, SOURCE_LABELS } from '../../sources/types';
 import { color, font, size, space, touch } from '../../ui/tokens';
+import { useEffectReducer } from '../../ui/useEffectReducer';
+import { latencyCsv, phoneLatencyLog } from '../telemetry/latencyLog';
 import { GlassesConnect } from './GlassesConnect';
-import { type Settings, WINDOW_CHOICES_MS, normalizeServerUrl, validateServerUrl } from './settings';
-import { type ConnectionCheck, testConnection } from './testConnection';
+import { type Classifier, type Inference, type Settings, type Transport, WINDOW_CHOICES_MS } from './settings';
+import {
+  initialSettingsState,
+  type SavedTelemetry,
+  type SettingsEffect,
+  type SettingsEvent,
+  settingsReducer,
+} from './settingsReducer';
+import { testConnection } from './testConnection';
 
 const SOURCE_HINT: Record<FrameSourceKind, string> = {
   glasses: 'Oakley Meta glasses over Bluetooth.',
@@ -20,6 +29,19 @@ const MOCK_SET_LABELS: Record<MockSet, string> = {
   dark: 'Lens covered',
 };
 
+const INFERENCE_LABELS: Record<Inference, string> = {
+  server: 'Laptop',
+  device_landmarks: 'Phone landmarks',
+};
+const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
+const CLASSIFIER_LABELS: Record<Classifier, string> = { laptop: 'Laptop', phone_fp32: 'Phone fp32', phone_int8: 'Phone int8' };
+const CLASSIFIERS = ['laptop', 'phone_fp32', 'phone_int8'] as const satisfies readonly Classifier[];
+const TRANSPORT_LABELS: Record<Transport, string> = { http: 'HTTP', websocket: 'WebSocket' };
+const TRANSPORTS = ['http', 'websocket'] as const satisfies readonly Transport[];
+
+const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
+const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
+
 type Props = {
   initial: Settings;
   onSave: (next: Settings) => void;
@@ -27,31 +49,50 @@ type Props = {
 };
 
 export function SettingsScreen({ initial, onSave, onCancel }: Props) {
-  const [serverUrl, setServerUrl] = useState(initial.serverUrl);
-  const [apiKey, setApiKey] = useState(initial.apiKey);
-  const [source, setSource] = useState<FrameSourceKind>(
-    AVAILABLE_SOURCES.includes(initial.source) ? initial.source : AVAILABLE_SOURCES[0],
-  );
-  const [mockSet, setMockSet] = useState<MockSet>(initial.mockSet);
-  const [glassesResolution, setGlassesResolution] = useState<GlassesResolution>(initial.glassesResolution);
-  const [windowMs, setWindowMs] = useState(initial.windowMs);
-  const [storeLandmarks, setStoreLandmarks] = useState(initial.storeLandmarks);
-  const [error, setError] = useState<string | null>(null);
-  const [check, setCheck] = useState<ConnectionCheck | 'checking' | null>(null);
-
-  const save = () => {
-    const problem = validateServerUrl(serverUrl);
-    setError(problem);
-    if (!problem) onSave({ ...initial, serverUrl: normalizeServerUrl(serverUrl), apiKey: apiKey.trim(), source, mockSet, glassesResolution, windowMs, storeLandmarks });
+  const run = (effect: SettingsEffect, dispatch: (event: SettingsEvent) => void) => {
+    switch (effect.type) {
+      case 'save-settings':
+        return onSave({ ...initial, ...effect.draft });
+      case 'test-connection':
+        void testConnection(effect.serverUrl, effect.apiKey).then((result) =>
+          dispatch({ type: 'check-finished', id: effect.id, result }),
+        );
+        return;
+      case 'count-telemetry':
+        void phoneLatencyLog.list().then(
+          (records) => dispatch({ type: 'telemetry-counted', count: records.length }),
+          () => dispatch({ type: 'telemetry-failed', message: 'Could not read the saved telemetry.' }),
+        );
+        return;
+      case 'export-telemetry':
+        void phoneLatencyLog
+          .list()
+          .then((records) => Share.share({ title: 'GlassSign latency telemetry', message: latencyCsv(records) }))
+          .then(
+            () => dispatch({ type: 'telemetry-exported' }),
+            () => dispatch({ type: 'telemetry-failed', message: 'Could not export the telemetry. Sharing may not be available here.' }),
+          );
+        return;
+      case 'clear-telemetry':
+        void phoneLatencyLog.clear().then(
+          () => dispatch({ type: 'telemetry-cleared' }),
+          () => dispatch({ type: 'telemetry-failed', message: 'Could not clear the saved telemetry.' }),
+        );
+        return;
+      default: {
+        const unhandled: never = effect;
+        return unhandled;
+      }
+    }
   };
-
-  const runCheck = () => {
-    const problem = validateServerUrl(serverUrl);
-    setError(problem);
-    if (problem) return;
-    setCheck('checking');
-    testConnection(normalizeServerUrl(serverUrl), apiKey).then(setCheck);
-  };
+  const [state, dispatch] = useEffectReducer(settingsReducer, () => initialSettingsState(initial, AVAILABLE_SOURCES), run);
+  const { serverUrl, apiKey, source, mockSet, glassesResolution, windowMs, storeLandmarks } = state.draft;
+  const { inference, landmarkOverlay, debugCompare, transport, classifier } = state.draft;
+  const error = state.urlError;
+  const check = state.check;
+  const save = () => dispatch({ type: 'save-pressed' });
+  const runCheck = () => dispatch({ type: 'check-pressed' });
+  useEffect(() => dispatch({ type: 'screen-opened' }), [dispatch]);
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -68,7 +109,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           accessibilityLabelledBy="server-url-label"
           accessibilityLabel="Server address"
           value={serverUrl}
-          onChangeText={setServerUrl}
+          onChangeText={(value) => dispatch({ type: 'server-url-edited', value })}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
@@ -88,7 +129,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           accessibilityLabelledBy="api-key-label"
           accessibilityLabel="API key"
           value={apiKey}
-          onChangeText={setApiKey}
+          onChangeText={(value) => dispatch({ type: 'api-key-edited', value })}
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry
@@ -102,14 +143,14 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
           testID="test-connection"
           accessibilityRole="button"
           onPress={runCheck}
-          disabled={check === 'checking'}
+          disabled={check.status === 'checking'}
           style={({ pressed }) => [styles.check, pressed && styles.pressed]}
         >
-          <Text style={styles.secondaryText}>{check === 'checking' ? 'Testing' : 'Test connection'}</Text>
+          <Text style={styles.secondaryText}>{check.status === 'checking' ? 'Testing' : 'Test connection'}</Text>
         </Pressable>
-        {check && check !== 'checking' ? (
-          <Text testID="connection-result" accessibilityLiveRegion="polite" style={check.ok ? styles.ok : styles.error}>
-            {check.text}
+        {check.status === 'done' ? (
+          <Text testID="connection-result" accessibilityLiveRegion="polite" style={check.result.ok ? styles.ok : styles.error}>
+            {check.result.text}
           </Text>
         ) : null}
       </View>
@@ -124,7 +165,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
                 testID={`source-${kind}`}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: selected }}
-                onPress={() => setSource(kind)}
+                onPress={() => dispatch({ type: 'source-picked', value: kind })}
                 style={[styles.option, selected && styles.optionSelected]}
               >
                 <View style={[styles.radio, selected && styles.radioSelected]} />
@@ -136,13 +177,13 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
               {kind === 'glasses' && selected ? <GlassesConnect /> : null}
               {kind === 'glasses' && selected ? (
                 <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Glasses resolution">
-                  {(Object.keys(GLASSES_RESOLUTIONS) as GlassesResolution[]).map((res) => (
+                  {RESOLUTIONS.map((res) => (
                     <Pressable
                       key={res}
                       testID={`glasses-resolution-${res}`}
                       accessibilityRole="radio"
                       accessibilityState={{ checked: res === glassesResolution }}
-                      onPress={() => setGlassesResolution(res)}
+                      onPress={() => dispatch({ type: 'resolution-picked', value: res })}
                       style={[styles.pill, res === glassesResolution && styles.pillSelected]}
                     >
                       <Text style={[styles.pillText, res === glassesResolution && styles.pillTextSelected]}>
@@ -159,13 +200,13 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
               ) : null}
               {kind === 'mock' && selected ? (
                 <View style={styles.pills} accessibilityRole="radiogroup" accessibilityLabel="Sample clip">
-                  {(Object.keys(MOCK_SET_LABELS) as MockSet[]).map((set) => (
+                  {MOCK_SETS.map((set) => (
                     <Pressable
                       key={set}
                       testID={`mock-set-${set}`}
                       accessibilityRole="radio"
                       accessibilityState={{ checked: set === mockSet }}
-                      onPress={() => setMockSet(set)}
+                      onPress={() => dispatch({ type: 'mock-set-picked', value: set })}
                       style={[styles.pill, set === mockSet && styles.pillSelected]}
                     >
                       <Text style={[styles.pillText, set === mockSet && styles.pillTextSelected]}>{MOCK_SET_LABELS[set]}</Text>
@@ -189,7 +230,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
               testID={`window-${ms}`}
               accessibilityRole="radio"
               accessibilityState={{ checked: ms === windowMs }}
-              onPress={() => setWindowMs(ms)}
+              onPress={() => dispatch({ type: 'window-picked', value: ms })}
               style={[styles.pill, ms === windowMs && styles.pillSelected]}
             >
               <Text style={[styles.pillText, ms === windowMs && styles.pillTextSelected]}>{(ms / 1000).toFixed(1)} s</Text>
@@ -210,7 +251,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
               testID={`record-${on ? 'on' : 'off'}`}
               accessibilityRole="radio"
               accessibilityState={{ checked: on === storeLandmarks }}
-              onPress={() => setStoreLandmarks(on)}
+              onPress={() => dispatch({ type: 'recording-picked', value: on })}
               style={[styles.pill, on === storeLandmarks && styles.pillSelected]}
             >
               <Text style={[styles.pillText, on === storeLandmarks && styles.pillTextSelected]}>{on ? 'On' : 'Off'}</Text>
@@ -223,6 +264,100 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
         </Text>
       </View>
 
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="inference-label">
+          Landmarks computed on
+        </Text>
+        <PillRow
+          labelledBy="inference-label"
+          choices={INFERENCES}
+          selected={inference}
+          label={(v) => INFERENCE_LABELS[v]}
+          testID={(v) => `inference-${v}`}
+          onPick={(value) => dispatch({ type: 'inference-picked', value })}
+        />
+        <Text style={styles.hint}>
+          Phone landmarks: the phone runs MediaPipe and sends only landmarks, not video. The laptop still recognizes
+          the sign. Needs a build with on-device inference.
+        </Text>
+      </View>
+
+      {inference === 'device_landmarks' ? (
+        <>
+          <View style={styles.field}>
+            <Text style={styles.label} nativeID="classifier-label">
+              Recognition
+            </Text>
+            <PillRow
+              labelledBy="classifier-label"
+              choices={CLASSIFIERS}
+              selected={classifier}
+              label={(v) => CLASSIFIER_LABELS[v]}
+              testID={(v) => `classifier-${v}`}
+              onPick={(value) => dispatch({ type: 'classifier-picked', value })}
+            />
+            <Text style={styles.hint}>
+              Phone: the phone also recognizes the sign, so Listen works without the laptop. fp32 gives the same
+              answers as the laptop; int8 is smaller and has its own threshold. Push and Always listening both work
+              this way, and latency telemetry is saved on the phone. Test-set recording still uses the laptop.
+            </Text>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label} nativeID="overlay-label">
+              Landmark overlay
+            </Text>
+            <PillRow
+              labelledBy="overlay-label"
+              choices={[false, true]}
+              selected={landmarkOverlay}
+              label={(on) => (on ? 'On' : 'Off')}
+              testID={(on) => `overlay-${on ? 'on' : 'off'}`}
+              onPick={(value) => dispatch({ type: 'overlay-picked', value })}
+            />
+            <Text style={styles.hint}>Draws the landmarks from the phone over the camera view while it captures.</Text>
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label} nativeID="compare-label">
+              Compare with laptop
+            </Text>
+            <PillRow
+              labelledBy="compare-label"
+              choices={[false, true]}
+              selected={debugCompare}
+              label={(on) => (on ? 'On' : 'Off')}
+              testID={(on) => `compare-${on ? 'on' : 'off'}`}
+              onPick={(value) => dispatch({ type: 'compare-picked', value })}
+            />
+            <Text style={styles.hint}>
+              For debugging. After each sign, also sends its frames to the laptop, which compares its own landmarks
+              with those from the phone and shows both in the debug window. Frames are not saved.
+            </Text>
+          </View>
+        </>
+      ) : null}
+
+      <View style={styles.field}>
+        <Text style={styles.label} nativeID="transport-label">
+          Connection
+        </Text>
+        <PillRow
+          labelledBy="transport-label"
+          choices={TRANSPORTS}
+          selected={transport}
+          label={(v) => TRANSPORT_LABELS[v]}
+          testID={(v) => `transport-${v}`}
+          onPick={(value) => dispatch({ type: 'transport-picked', value })}
+        />
+        <Text style={styles.hint}>
+          WebSocket keeps one connection open per sign or listening session, instead of one request per chunk.
+          Results are the same.
+        </Text>
+      </View>
+
+      <TelemetryField telemetry={state.telemetry} dispatch={dispatch} />
+
       <View style={styles.actions}>
         <Pressable testID="save-settings" accessibilityRole="button" onPress={save} style={styles.primary}>
           <Text style={styles.primaryText}>Save</Text>
@@ -232,6 +367,117 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
         </Pressable>
       </View>
     </ScrollView>
+  );
+}
+
+function PillRow<T extends string | boolean>(props: {
+  labelledBy: string;
+  choices: readonly T[];
+  selected: T;
+  label: (value: T) => string;
+  testID: (value: T) => string;
+  onPick: (value: T) => void;
+}) {
+  return (
+    <View style={styles.pillRow} accessibilityRole="radiogroup" accessibilityLabelledBy={props.labelledBy}>
+      {props.choices.map((value) => (
+        <Pressable
+          key={String(value)}
+          testID={props.testID(value)}
+          accessibilityRole="radio"
+          accessibilityState={{ checked: value === props.selected }}
+          onPress={() => props.onPick(value)}
+          style={[styles.pill, value === props.selected && styles.pillSelected]}
+        >
+          <Text style={[styles.pillText, value === props.selected && styles.pillTextSelected]}>{props.label(value)}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function telemetryText(t: SavedTelemetry): string {
+  switch (t.status) {
+    case 'counting':
+      return 'Counting the saved reports.';
+    case 'ready':
+    case 'working':
+      return `${t.count} ${t.count === 1 ? 'report' : 'reports'} saved on this phone.`;
+    case 'confirm-clear':
+      return `Delete ${t.count} ${t.count === 1 ? 'report' : 'reports'}? This cannot be undone.`;
+    default: {
+      const unhandled: never = t;
+      return unhandled;
+    }
+  }
+}
+
+function TelemetryField({ telemetry: t, dispatch }: { telemetry: SavedTelemetry; dispatch: (event: SettingsEvent) => void }) {
+  const confirming = t.status === 'confirm-clear';
+  const enabled = t.status === 'ready' && t.count > 0;
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label} nativeID="telemetry-label">
+        Saved telemetry
+      </Text>
+      <Text testID="telemetry-count" style={styles.hint}>
+        {telemetryText(t)}
+      </Text>
+      <View style={styles.pillRow}>
+        {confirming ? (
+          <>
+            <Pressable
+              testID="telemetry-clear-confirm"
+              accessibilityRole="button"
+              onPress={() => dispatch({ type: 'clear-telemetry-confirmed' })}
+              style={({ pressed }) => [styles.check, styles.danger, pressed && styles.pressed]}
+            >
+              <Text style={[styles.secondaryText, styles.dangerText]}>Delete</Text>
+            </Pressable>
+            <Pressable
+              testID="telemetry-clear-cancel"
+              accessibilityRole="button"
+              onPress={() => dispatch({ type: 'clear-telemetry-cancelled' })}
+              style={({ pressed }) => [styles.check, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>Keep</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <Pressable
+              testID="telemetry-export"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !enabled }}
+              disabled={!enabled}
+              onPress={() => dispatch({ type: 'export-telemetry-pressed' })}
+              style={({ pressed }) => [styles.check, !enabled && styles.disabled, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>{t.status === 'working' ? 'Working' : 'Export CSV'}</Text>
+            </Pressable>
+            <Pressable
+              testID="telemetry-clear"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !enabled }}
+              disabled={!enabled}
+              onPress={() => dispatch({ type: 'clear-telemetry-pressed' })}
+              style={({ pressed }) => [styles.check, !enabled && styles.disabled, pressed && styles.pressed]}
+            >
+              <Text style={styles.secondaryText}>Clear</Text>
+            </Pressable>
+          </>
+        )}
+      </View>
+      {t.status === 'ready' && t.note ? (
+        <Text testID="telemetry-note" accessibilityLiveRegion="polite" style={styles.hint}>
+          {t.note}
+        </Text>
+      ) : null}
+      <Text style={styles.hint}>
+        With Phone recognition, latency reports stay on this phone instead of going to the laptop. Export shares
+        them as a CSV for the latency study. With Laptop recognition, the laptop logs them.
+      </Text>
+    </View>
   );
 }
 
@@ -262,6 +508,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
+  disabled: { opacity: 0.4 },
+  danger: { borderColor: color.danger },
+  dangerText: { color: color.danger },
   ok: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.ok },
   hint: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.muted },
   error: { fontFamily: font.text, fontSize: size.small, lineHeight: 21, color: color.danger },

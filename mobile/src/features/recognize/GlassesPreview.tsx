@@ -1,5 +1,5 @@
 import { requireNativeView } from 'expo';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import { getDat } from '../../sources/glasses';
@@ -23,11 +23,12 @@ const StreamView = resolveStreamView();
  * captures (nothing extra is sent or saved). The camera is attached only while
  * listening, so the box is live during the window and keeps the last frame after it.
  */
-export function GlassesPreview() {
+export function GlassesPreview({ children }: { children?: ReactNode }) {
   if (!StreamView) return null;
   return (
     <View style={styles.box} testID="glasses-preview">
       <StreamView isActive resizeMode="contain" style={StyleSheet.absoluteFill} />
+      {children}
       <Text style={styles.caption} pointerEvents="none">
         Glasses view (live while listening)
       </Text>

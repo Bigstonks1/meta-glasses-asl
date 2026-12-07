@@ -1,8 +1,10 @@
 """Landmarks -> model input, shared by training, eval, and the server.
 
 Steps: normalize (on the full 543-point array) -> select keypoints (x, y only) -> optional
-augmentation -> resample to num_frames -> NaN (missing) -> 0. Output: (num_frames, K, 2) float32.
-The model input is (B, num_frames, K, 2).
+augmentation -> fill missing points -> resample to num_frames. Output: (num_frames, K, 2) float32.
+The model input is (B, num_frames, K, 2). Fill (config.json `fill`, default "zero"): "zero" sets
+missing (NaN) points to 0; "interpolate" first fills each point's gaps between two detections
+linearly in time, then sets the rest (before the first or after the last detection) to 0.
 """
 
 import warnings
@@ -17,6 +19,7 @@ from asl_ml.landmarks import PARTS, Landmarks
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 NORMALIZATIONS = ("none", "shoulder")
+FILLS = ("zero", "interpolate")
 
 
 @dataclass(frozen=True)
@@ -118,11 +121,12 @@ def preprocess(
     normalization: str,
     num_frames: int,
     augment=None,
+    fill: str = "zero",
 ) -> np.ndarray:
     x = select(lm, kps, normalization)
     if augment is not None:
         x = augment(x, kps)
-    return finalize(x, num_frames)
+    return finalize(x, num_frames, fill)
 
 
 def model_input(lm: Landmarks, cfg: dict) -> np.ndarray:
@@ -133,14 +137,49 @@ def model_input(lm: Landmarks, cfg: dict) -> np.ndarray:
 
         return INPUTS[cfg["input"]](lm)
     kps = load_keypoint_set(cfg["keypoint_set"])
-    return preprocess(lm, kps, cfg["normalization"], cfg["num_frames"])
+    return preprocess(
+        lm, kps, cfg["normalization"], cfg["num_frames"], fill=cfg.get("fill", "zero")
+    )
 
 
-def select(lm: Landmarks, kps: KeypointSet, normalization: str) -> np.ndarray:
-    """Normalize and select keypoints: (T, K, 2) float32 with NaN kept."""
-    xy = normalize(lm.xyz[:, :, :2].astype(np.float32), normalization)
-    return xy[:, kps.indices].astype(np.float32)
+def select(lm: Landmarks, kps: KeypointSet, normalization: str, with_z: bool = False) -> np.ndarray:
+    """Normalize and select keypoints: (T, K, 2) float32 with NaN kept, or (T, K, 3) with_z.
+
+    MediaPipe gives hand z relative to the wrist and face z relative to the head, so z is
+    moved onto the pose (hands onto the pose wrists, the face onto the pose nose) and then
+    centered and scaled like x and y. Only the view augmentation uses z."""
+    xy = normalize(lm.xyz[:, :, :2].astype(np.float32), normalization)[:, kps.indices]
+    if not with_z:
+        return xy.astype(np.float32)
+    z = lm.xyz[:, :, 2].astype(np.float32).copy()
+    pose = PARTS["pose"][0]
+    for part, anchor in (("left_hand", 15), ("right_hand", 16), ("face", 0)):
+        start, n = PARTS[part]
+        z[:, start : start + n] += z[:, pose + anchor, None]
+    if normalization == "shoulder":
+        _, width = shoulder_frame(lm.xyz[:, pose + 11, :2], lm.xyz[:, pose + 12, :2])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            center = np.nanmean(z[:, [pose + 11, pose + 12]])
+        z = (z - (center if np.isfinite(center) else 0.0)) / width
+    return np.concatenate([xy, z[:, kps.indices, None]], axis=-1).astype(np.float32)
 
 
-def finalize(x: np.ndarray, num_frames: int) -> np.ndarray:
+def fill_gaps(x: np.ndarray) -> np.ndarray:
+    """Linear interpolation in time of each coordinate's NaN runs between two detections."""
+    t = np.arange(len(x))
+    flat = x.reshape(len(x), -1).copy()
+    nan = np.isnan(flat)
+    for j in np.nonzero(nan.any(0) & ~nan.all(0))[0]:
+        ok = t[~nan[:, j]]
+        inner = nan[:, j] & (t > ok[0]) & (t < ok[-1])
+        flat[inner, j] = np.interp(t[inner], ok, flat[ok, j])
+    return flat.reshape(x.shape)
+
+
+def finalize(x: np.ndarray, num_frames: int, fill: str = "zero") -> np.ndarray:
+    if fill not in FILLS:
+        raise ValueError(f"unknown fill {fill!r} (known: {FILLS})")
+    if fill == "interpolate":
+        x = fill_gaps(x)
     return np.nan_to_num(resample(x, num_frames), nan=0.0).astype(np.float32)
