@@ -3,7 +3,7 @@ import { AccessibilityInfo, AppState } from 'react-native';
 
 import type { ApiClient, LatencyReport } from '../../api/client';
 import type { OpenChannel } from '../../api/sessionChannel';
-import { type ClassifierVariant, loadPhoneClassifier } from '../../ondevice/classifier/phoneClassifier';
+import { type ClassifierVariant, loadPhoneClassifier, withThreshold } from '../../ondevice/classifier/phoneClassifier';
 import { onPhone } from '../../ondevice/classifier/phoneSession';
 import { compareWithServer, deviceSource } from '../../ondevice/deviceRecognition';
 import type { FrameSource } from '../../sources/types';
@@ -40,6 +40,8 @@ type Options = {
   channel?: OpenChannel;
   /** Device inference: the model the phone recognizes with (settings.phoneModel); the laptop when null. */
   phoneModel?: ClassifierVariant | null;
+  /** The phone model's threshold (settings.confidenceThreshold); null uses the model's τ. */
+  phoneThreshold?: number | null;
 };
 
 /** One push window: landmarks on the phone when `inference` says so, and the sign too with a `phoneModel`. */
@@ -49,10 +51,13 @@ async function recognize(
   inference: Inference,
   compare: boolean,
   phoneModel: ClassifierVariant | null,
+  phoneThreshold: number | null,
 ) {
   if (inference === 'server') return runRecognition(deps, stop);
   const source = await deviceSource(deps.source);
-  const phone = phoneModel ? onPhone(await loadPhoneClassifier(phoneModel), TOP_K, phoneLatencyLog) : {};
+  const phone = phoneModel
+    ? onPhone(withThreshold(await loadPhoneClassifier(phoneModel), phoneThreshold), TOP_K, phoneLatencyLog)
+    : {};
   const device: UploadDeps<LandmarkedFrame> = { ...deps, source, uploader: landmarkUploader, ...phone };
   if (compare) device.afterAnswer = (frames) => compareWithServer(deps.client, frames, source.kind);
   return runRecognitionWith(device, stop);
@@ -68,6 +73,7 @@ export function useRecognize(client: ApiClient, getSource: () => FrameSource, se
   const [recognizer] = useState(() => createRecognizer(setState));
   const { network, maxWindowMs, storeLandmarks, onSettled, inference = 'server', debugCompare = false, channel } = opts;
   const phoneModel = opts.phoneModel ?? null;
+  const phoneThreshold = opts.phoneThreshold ?? null;
 
   const toggle = useCallback(() => {
     recognizer.toggle((stopRequested, hooks) => {
@@ -88,9 +94,10 @@ export function useRecognize(client: ApiClient, getSource: () => FrameSource, se
         inference,
         debugCompare,
         phoneModel,
+        phoneThreshold,
       );
     }, onSettled);
-  }, [recognizer, client, getSource, sessionId, network, maxWindowMs, storeLandmarks, onSettled, inference, debugCompare, channel, phoneModel]);
+  }, [recognizer, client, getSource, sessionId, network, maxWindowMs, storeLandmarks, onSettled, inference, debugCompare, channel, phoneModel, phoneThreshold]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {

@@ -8,7 +8,8 @@ import { color, font, size, space, touch } from '../../ui/tokens';
 import { useEffectReducer } from '../../ui/useEffectReducer';
 import { latencyCsv, phoneLatencyLog } from '../telemetry/latencyLog';
 import { GlassesConnect } from './GlassesConnect';
-import { type Classifier, type Inference, type Settings, type Transport, WINDOW_CHOICES_MS } from './settings';
+import { type Classifier, type Inference, type Settings, THRESHOLD_CHOICES, type Transport, WINDOW_CHOICES_MS } from './settings';
+import { FALLBACK_PHRASE } from '../../ondevice/classifier/decide';
 import {
   initialSettingsState,
   type SavedTelemetry,
@@ -34,8 +35,14 @@ const INFERENCE_LABELS: Record<Inference, string> = {
   device_landmarks: 'Phone landmarks',
 };
 const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
-const CLASSIFIER_LABELS: Record<Classifier, string> = { laptop: 'Laptop', phone_fp32: 'Phone fp32', phone_int8: 'Phone int8' };
-const CLASSIFIERS = ['laptop', 'phone_fp32', 'phone_int8'] as const satisfies readonly Classifier[];
+const CLASSIFIER_LABELS: Record<Classifier, string> = {
+  laptop: 'Laptop',
+  phone_fp32: 'Phone: degraded, fp32',
+  phone_int8: 'Phone: degraded, int8',
+  phone_webcam: 'Phone: webcam only',
+  phone_kaggle: 'Phone: Kaggle, degraded',
+};
+const CLASSIFIERS = ['laptop', 'phone_fp32', 'phone_int8', 'phone_webcam', 'phone_kaggle'] as const satisfies readonly Classifier[];
 const TRANSPORT_LABELS: Record<Transport, string> = { http: 'HTTP', websocket: 'WebSocket' };
 const TRANSPORTS = ['http', 'websocket'] as const satisfies readonly Transport[];
 
@@ -87,7 +94,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   };
   const [state, dispatch] = useEffectReducer(settingsReducer, () => initialSettingsState(initial, AVAILABLE_SOURCES), run);
   const { serverUrl, apiKey, source, mockSet, glassesResolution, windowMs, storeLandmarks } = state.draft;
-  const { inference, landmarkOverlay, debugCompare, transport, classifier } = state.draft;
+  const { inference, landmarkOverlay, debugCompare, transport, classifier, confidenceThreshold } = state.draft;
   const error = state.urlError;
   const check = state.check;
   const save = () => dispatch({ type: 'save-pressed' });
@@ -297,11 +304,34 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
               onPick={(value) => dispatch({ type: 'classifier-picked', value })}
             />
             <Text style={styles.hint}>
-              Phone: the phone also recognizes the sign, so Listen works without the laptop. fp32 gives the same
-              answers as the laptop; int8 is smaller and has its own threshold. Push and Always listening both work
-              this way, and latency telemetry is saved on the phone. Test-set recording still uses the laptop.
+              Phone: the phone also recognizes the sign, so Listen works without the laptop. Degraded: the pose
+              transformer trained with glasses-like video (fp32 gives the same answers as the laptop; int8 is
+              smaller). Webcam only: the same model trained on webcam video only. Kaggle: the Kaggle ISLR 1st
+              model, fine-tuned with glasses-like video. Push and Always listening both work this way, and latency
+              telemetry is saved on the phone. Test-set recording still uses the laptop.
             </Text>
           </View>
+
+          {classifier !== 'laptop' ? (
+            <View style={styles.field}>
+              <Text style={styles.label} nativeID="threshold-label">
+                Confidence threshold
+              </Text>
+              <PillRow
+                labelledBy="threshold-label"
+                choices={THRESHOLD_CHOICES}
+                selected={confidenceThreshold}
+                label={(v) => (v === null ? 'Model default' : v.toFixed(2))}
+                testID={(v) => `threshold-${v === null ? 'default' : v}`}
+                onPick={(value) => dispatch({ type: 'threshold-picked', value })}
+              />
+              <Text style={styles.hint}>
+                The app speaks a sign only if its score is at least this value. Below it, it says{' '}
+                {`"${FALLBACK_PHRASE}"`} Model default: the threshold of each model, chosen on the validation set.
+                Lower values answer more often and are wrong more often.
+              </Text>
+            </View>
+          ) : null}
 
           <View style={styles.field}>
             <Text style={styles.label} nativeID="overlay-label">
@@ -370,7 +400,7 @@ export function SettingsScreen({ initial, onSave, onCancel }: Props) {
   );
 }
 
-function PillRow<T extends string | boolean>(props: {
+function PillRow<T extends string | boolean | number | null>(props: {
   labelledBy: string;
   choices: readonly T[];
   selected: T;

@@ -32,7 +32,7 @@ if (existsSync(MODEL.path) && sha256(readFileSync(MODEL.path)) === MODEL.sha256)
 // The sign classifier (stage 2) is trained on ASL Citizen, whose license forbids redistributing it,
 // so it is never downloaded or committed: `asl_ml.onnx_export --bundle-to` copies it here from the
 // artifacts folder. Until then, placeholders keep the app bundling; the app says the model is missing.
-for (const variant of ['fp32', 'int8']) {
+for (const variant of ['fp32', 'int8', 'webcam', 'kaggle']) {
   const dir = join(dirname(MODEL.path), 'classifier', variant);
   if (existsSync(join(dir, 'phone.json'))) continue;
   mkdirSync(dir, { recursive: true });

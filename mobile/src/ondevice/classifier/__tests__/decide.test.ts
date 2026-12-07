@@ -1,9 +1,11 @@
 import type { LandmarkFrame } from '../../../api/client';
 import { decide, FALLBACK_PHRASE, handsRatio } from '../decide';
 import type { PhoneSpec } from '../phoneSpec';
+import { withThreshold } from '../phoneClassifier';
 
 const spec: PhoneSpec = {
   modelId: 'test',
+  input: 'pose',
   numFrames: 4,
   keypointIndices: [0],
   aspectRef: 4 / 3,
@@ -41,4 +43,13 @@ it('counts the frames with at least one hand', () => {
 
   expect(handsRatio([frame(hand, null), frame(null, hand), frame(null, null), frame(null, null)])).toBe(0.5);
   expect(handsRatio([])).toBe(0);
+});
+
+it('decides at the threshold picked in Settings instead of the model τ', () => {
+  const classifier = { spec, logits: async () => [] };
+  const strict = withThreshold(classifier, 0.99).spec;
+
+  expect(withThreshold(classifier, null).spec.confidenceThreshold).toBe(spec.confidenceThreshold);
+  expect(decide([5, 0, 0], strict, 3).status).toBe('low_confidence');
+  expect(decide([5, 0, 0], spec, 3).status).toBe('recognized');
 });

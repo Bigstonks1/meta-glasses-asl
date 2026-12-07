@@ -9,7 +9,7 @@ import {
   reportLatency,
 } from '../../api/client';
 import { httpChannel, type OpenChannel, type SessionChannel } from '../../api/sessionChannel';
-import { type ClassifierVariant, loadPhoneClassifier } from '../../ondevice/classifier/phoneClassifier';
+import { type ClassifierVariant, loadPhoneClassifier, withThreshold } from '../../ondevice/classifier/phoneClassifier';
 import { phoneStreamApi } from '../../ondevice/classifier/phoneStream';
 import { deviceSource } from '../../ondevice/deviceRecognition';
 import type { LandmarkedFrame } from '../../ondevice/landmarkingSource';
@@ -65,6 +65,8 @@ export function useAlwaysListening(
   channel?: OpenChannel,
   /** Recognize on the phone with this model (stage 2): nothing reaches the laptop; telemetry is saved on the phone. */
   phoneModel: ClassifierVariant | null = null,
+  /** The phone model's threshold; null uses the model's τ. */
+  phoneThreshold: number | null = null,
 ) {
   const [state, setState] = useState<StreamState>({ phase: 'off', signing: false, transcript: [] });
   const [queue] = useState(() => createSpeechQueue());
@@ -81,7 +83,7 @@ export function useAlwaysListening(
     const start = async (): Promise<StreamHandle> => {
       if (inference === 'server') return startStreamSession({ ...common, api: apiFor(jpegUploader), source: getSource() });
       const api = phoneModel
-        ? phoneStreamApi(await loadPhoneClassifier(phoneModel), phoneLatencyLog)
+        ? phoneStreamApi(withThreshold(await loadPhoneClassifier(phoneModel), phoneThreshold), phoneLatencyLog)
         : apiFor(landmarkUploader);
       const deps: StreamDeps<LandmarkedFrame> = { ...common, api, source: await deviceSource(getSource()) };
       return startStreamSession(deps);
@@ -99,7 +101,7 @@ export function useAlwaysListening(
       if (handle.current === h) handle.current = null;
       AccessibilityInfo.announceForAccessibility('Always listening is off.');
     });
-  }, [client, getSource, sessionId, network, queue, inference, channel, phoneModel]);
+  }, [client, getSource, sessionId, network, queue, inference, channel, phoneModel, phoneThreshold]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {

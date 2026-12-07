@@ -33,9 +33,14 @@ export type Settings = {
   transport: Transport;
   /** Device landmarks only: who recognizes a push window, the laptop or a model on the phone (stage 2). */
   classifier: Classifier;
+  /** Phone models only: the score a sign needs to be spoken; null uses the model's own τ. */
+  confidenceThreshold: number | null;
 };
 
-export type Classifier = 'laptop' | 'phone_fp32' | 'phone_int8';
+export type Classifier = 'laptop' | 'phone_fp32' | 'phone_int8' | 'phone_webcam' | 'phone_kaggle';
+
+/** Threshold choices in Settings; null is the model's own τ (chosen on val). */
+export const THRESHOLD_CHOICES = [null, 0.5, 0.7, 0.8, 0.9, 0.95] as const;
 
 /**
  * The model the phone runs for push windows, or null when the laptop recognizes them. Test-set
@@ -50,6 +55,10 @@ export function phoneModel(s: Pick<Settings, 'inference' | 'classifier' | 'store
       return 'fp32';
     case 'phone_int8':
       return 'int8';
+    case 'phone_webcam':
+      return 'webcam';
+    case 'phone_kaggle':
+      return 'kaggle';
   }
 }
 
@@ -77,6 +86,7 @@ export const DEFAULT_SETTINGS: Settings = {
   debugCompare: false,
   transport: 'http',
   classifier: 'laptop',
+  confidenceThreshold: null,
 };
 
 const KEY = 'glasssign.settings.v1';
@@ -86,7 +96,7 @@ const MOCK_SETS = ['hands', 'dark'] as const satisfies readonly MockSet[];
 const RESOLUTIONS = ['low', 'medium', 'high'] as const satisfies readonly GlassesResolution[];
 const INFERENCES = ['server', 'device_landmarks'] as const satisfies readonly Inference[];
 const TRANSPORTS = ['http', 'websocket'] as const satisfies readonly Transport[];
-const CLASSIFIERS = ['laptop', 'phone_fp32', 'phone_int8'] as const satisfies readonly Classifier[];
+const CLASSIFIERS = ['laptop', 'phone_fp32', 'phone_int8', 'phone_webcam', 'phone_kaggle'] as const satisfies readonly Classifier[];
 const NETWORKS = ['wifi', 'hotspot', 'tunnel', 'unknown'] as const satisfies readonly Settings['network'][];
 
 function oneOf<T>(choices: readonly T[], value: unknown, fallback: T): T {
@@ -114,6 +124,7 @@ export function parseSettings(saved: unknown): Settings {
     debugCompare: typeof s.debugCompare === 'boolean' ? s.debugCompare : d.debugCompare,
     transport: oneOf(TRANSPORTS, s.transport, d.transport),
     classifier: oneOf(CLASSIFIERS, s.classifier, d.classifier),
+    confidenceThreshold: oneOf(THRESHOLD_CHOICES, s.confidenceThreshold, d.confidenceThreshold),
   };
 }
 

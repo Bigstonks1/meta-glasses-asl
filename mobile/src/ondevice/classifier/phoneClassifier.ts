@@ -2,9 +2,14 @@ import { Asset } from 'expo-asset';
 import { requireOptionalNativeModule } from 'expo';
 
 import { parsePhoneSpec, type PhoneSpec } from './phoneSpec';
+import { inputShape } from './preprocess';
 
-/** Which exported model runs on the phone (docs/results/onnx_export). */
-export type ClassifierVariant = 'fp32' | 'int8';
+/**
+ * Which exported model runs on the phone (docs/results/onnx_export). fp32 and int8: the served
+ * transformer, trained with degraded video. webcam: the same transformer trained on webcam video
+ * only. kaggle: the Kaggle ISLR 1st model fine-tuned with degraded video.
+ */
+export type ClassifierVariant = 'fp32' | 'int8' | 'webcam' | 'kaggle';
 
 /** The sign classifier on the phone: the model's logits for one prepared window. */
 export type PhoneClassifier = {
@@ -27,11 +32,23 @@ type NativeModule = {
 // Static requires inside a function: Metro bundles them, and Jest never loads the gitignored model files.
 /* eslint-disable @typescript-eslint/no-require-imports -- phone.json must load lazily, like the model */
 function bundle(variant: ClassifierVariant): { spec: unknown; model: number } {
-  return variant === 'fp32'
-    ? { spec: require('../../../assets/models/classifier/fp32/phone.json'), model: require('../../../assets/models/classifier/fp32/model.onnx') }
-    : { spec: require('../../../assets/models/classifier/int8/phone.json'), model: require('../../../assets/models/classifier/int8/model.onnx') };
+  switch (variant) {
+    case 'fp32':
+      return { spec: require('../../../assets/models/classifier/fp32/phone.json'), model: require('../../../assets/models/classifier/fp32/model.onnx') };
+    case 'int8':
+      return { spec: require('../../../assets/models/classifier/int8/phone.json'), model: require('../../../assets/models/classifier/int8/model.onnx') };
+    case 'webcam':
+      return { spec: require('../../../assets/models/classifier/webcam/phone.json'), model: require('../../../assets/models/classifier/webcam/model.onnx') };
+    case 'kaggle':
+      return { spec: require('../../../assets/models/classifier/kaggle/phone.json'), model: require('../../../assets/models/classifier/kaggle/model.onnx') };
+  }
 }
 /* eslint-enable @typescript-eslint/no-require-imports */
+
+/** The classifier, deciding at `threshold` instead of its model's τ; null keeps τ. */
+export function withThreshold(classifier: PhoneClassifier, threshold: number | null): PhoneClassifier {
+  return threshold === null ? classifier : { ...classifier, spec: { ...classifier.spec, confidenceThreshold: threshold } };
+}
 
 let loaded: { variant: ClassifierVariant; classifier: Promise<PhoneClassifier> } | null = null;
 
@@ -46,8 +63,7 @@ export function loadPhoneClassifier(variant: ClassifierVariant): Promise<PhoneCl
     const [asset] = await Asset.loadAsync(model);
     if (!asset.localUri) throw new Error('The sign classifier could not be loaded from the app bundle');
     await native.load(asset.localUri);
-    const shape = [1, spec.numFrames, spec.keypointIndices.length, 2];
-    return { spec, logits: (input: Float32Array) => native.run(Array.from(input), shape) };
+    return { spec, logits: (input: Float32Array) => native.run(Array.from(input), inputShape(spec, input.length)) };
   })();
   const entry = { variant, classifier };
   loaded = entry;

@@ -22,6 +22,7 @@ function fakeClassifier(): PhoneClassifier & { logits: jest.Mock } {
   return {
     spec: {
       modelId: 'phone-test',
+      input: 'pose',
       numFrames: 4,
       keypointIndices: [500, 501, 522],
       aspectRef: 4 / 3,

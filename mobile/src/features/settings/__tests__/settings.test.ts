@@ -41,6 +41,7 @@ describe('stored settings', () => {
         apiKey: 42,
         transport: 'websocket',
         classifier: 'phone_fp16',
+        confidenceThreshold: 0.42,
       }),
     );
 
@@ -48,6 +49,7 @@ describe('stored settings', () => {
 
     expect(loaded).toEqual({ ...DEFAULT_SETTINGS, serverUrl: 'http://192.168.0.15:8001', network: 'hotspot', transport: 'websocket' });
     expect(DEFAULT_SETTINGS.classifier).toBe('laptop');
+    expect(DEFAULT_SETTINGS.confidenceThreshold).toBeNull();
     expect(DEFAULT_SETTINGS.transport).toBe('http');
   });
 
@@ -96,7 +98,15 @@ describe('recognition on the phone', () => {
   it('runs the picked model when the phone computes the landmarks', () => {
     expect(phoneModel({ ...phone, classifier: 'phone_fp32' })).toBe('fp32');
     expect(phoneModel({ ...phone, classifier: 'phone_int8' })).toBe('int8');
+    expect(phoneModel({ ...phone, classifier: 'phone_webcam' })).toBe('webcam');
+    expect(phoneModel({ ...phone, classifier: 'phone_kaggle' })).toBe('kaggle');
     expect(phoneModel({ ...phone, classifier: 'laptop' })).toBeNull();
+  });
+
+  it('keeps a stored threshold choice', async () => {
+    await AsyncStorage.setItem('glasssign.settings.v1', JSON.stringify({ classifier: 'phone_kaggle', confidenceThreshold: 0.7 }));
+
+    expect(await loadSettings()).toMatchObject({ classifier: 'phone_kaggle', confidenceThreshold: 0.7 });
   });
 
   it('leaves the sign to the laptop when the laptop computes landmarks or saves them for the test set', () => {

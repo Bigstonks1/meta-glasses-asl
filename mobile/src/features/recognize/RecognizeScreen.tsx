@@ -65,13 +65,23 @@ export function RecognizeScreen({ client, settings, sessionId, onOpenSettings, o
     inference: settings.inference,
     debugCompare: settings.debugCompare,
     phoneModel,
+    phoneThreshold: settings.confidenceThreshold,
     // A failed request may mean the server went away mid-session: re-check so the header says so.
     onSettled: (settled) => {
       if (!settled.ok) health.refresh();
     },
   });
   // Always-on listening (FR12): off on every launch; push-to-recognize is disabled while it is on.
-  const always = useAlwaysListening(client, getSource, sessionId, settings.network, settings.inference, channel, phoneModel);
+  const always = useAlwaysListening(
+    client,
+    getSource,
+    sessionId,
+    settings.network,
+    settings.inference,
+    channel,
+    phoneModel,
+    settings.confidenceThreshold,
+  );
   const overlay = settings.inference === 'device_landmarks' && settings.landmarkOverlay && Platform.OS !== 'web';
   const comparison = useLastComparison();
   const streamOn = always.on;

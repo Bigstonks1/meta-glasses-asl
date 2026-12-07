@@ -18,6 +18,7 @@ export type Draft = Pick<
   | 'debugCompare'
   | 'transport'
   | 'classifier'
+  | 'confidenceThreshold'
 >;
 
 export type CheckState = { status: 'idle' } | { status: 'checking'; id: number } | { status: 'done'; result: ConnectionCheck };
@@ -50,6 +51,7 @@ export type SettingsEvent =
   | { type: 'compare-picked'; value: boolean }
   | { type: 'transport-picked'; value: Transport }
   | { type: 'classifier-picked'; value: Classifier }
+  | { type: 'threshold-picked'; value: number | null }
   | { type: 'save-pressed' }
   | { type: 'check-pressed' }
   | { type: 'check-finished'; id: number; result: ConnectionCheck }
@@ -72,7 +74,7 @@ export type SettingsEffect =
 
 export function initialSettingsState(initial: Settings, available: readonly FrameSourceKind[]): SettingsState {
   const { serverUrl, apiKey, mockSet, glassesResolution, windowMs, storeLandmarks } = initial;
-  const { inference, landmarkOverlay, debugCompare, transport, classifier } = initial;
+  const { inference, landmarkOverlay, debugCompare, transport, classifier, confidenceThreshold } = initial;
   const source = available.includes(initial.source) ? initial.source : (available[0] ?? initial.source);
   return {
     draft: {
@@ -88,6 +90,7 @@ export function initialSettingsState(initial: Settings, available: readonly Fram
       debugCompare,
       transport,
       classifier,
+      confidenceThreshold,
     },
     urlError: null,
     check: { status: 'idle' },
@@ -129,6 +132,8 @@ export function settingsReducer(s: SettingsState, event: SettingsEvent): [Settin
       return edit(s, { transport: event.value });
     case 'classifier-picked':
       return edit(s, { classifier: event.value });
+    case 'threshold-picked':
+      return edit(s, { confidenceThreshold: event.value });
     case 'save-pressed': {
       const urlError = validateServerUrl(s.draft.serverUrl);
       if (urlError) return [{ ...s, urlError }, []];

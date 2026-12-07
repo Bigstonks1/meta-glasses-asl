@@ -17,6 +17,7 @@ function fakeClassifier(logits: number[] = [0, 10]): PhoneClassifier & { logits:
   return {
     spec: {
       modelId: 'phone-test',
+      input: 'pose',
       numFrames: 4,
       keypointIndices: [500, 501, 522],
       aspectRef: 4 / 3,

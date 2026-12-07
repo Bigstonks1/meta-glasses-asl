@@ -1,8 +1,8 @@
-"""Write the parity fixture for the phone's preprocessing (src/ondevice/classifier/preprocess.ts).
+"""Write the parity fixtures for the phone's preprocessing (src/ondevice/classifier/preprocess.ts).
 
 Synthetic landmarks only (random points, no dataset frames), run through the server's own
-preprocessing (asl_ml.preprocess, the 4:3 correction as ASL_ASPECT_REF), so the TypeScript port
-is checked against the Python it copies.
+preprocessing (asl_ml.preprocess, or asl_ml.kaggle_islr.kaggle_input for the Kaggle model; the 4:3
+correction as ASL_ASPECT_REF), so the TypeScript port is checked against the Python it copies.
 
     cd backend && uv run python ../mobile/scripts/make_classifier_fixtures.py
 """
@@ -12,11 +12,14 @@ from pathlib import Path
 
 import numpy as np
 
+from asl_ml.kaggle_islr import CENTER, MAX_LEN, POINTS, kaggle_input
 from asl_ml.landmarks import from_frames
 from asl_ml.preprocess import correct_aspect, load_keypoint_set, parse_aspect, preprocess
 
 MOBILE = Path(__file__).resolve().parent.parent
-OUT = MOBILE / "src/ondevice/classifier/__tests__/preprocess.fixture.json"
+TESTS = MOBILE / "src/ondevice/classifier/__tests__"
+OUT = TESTS / "preprocess.fixture.json"
+KAGGLE_OUT = TESTS / "kaggle.fixture.json"
 KEYPOINT_SET = "hands_pose_lips"
 NUM_FRAMES = 16
 ASPECT = "4:3"
@@ -35,15 +38,20 @@ def frame(rng: np.random.Generator, t_ms: int, left: bool, right: bool, face: bo
     }
 
 
-def window(seed: int, n: int, size: list[int] | None) -> dict:
+def window(seed: int, n: int, size: list[int] | None, kaggle: bool = False) -> dict:
     rng = np.random.default_rng(seed)
+    # The Kaggle input uses the face, so its windows have a face in most frames, not few.
+    has_face = (lambda i: i % 3 != 1) if kaggle else (lambda i: i % 6 == 0)
     frames = [
-        frame(rng, 66 * i, left=i % 3 != 0, right=i % 4 != 1, face=i % 6 == 0) for i in range(n)
+        frame(rng, 66 * i, left=i % 3 != 0, right=i % 4 != 1, face=has_face(i)) for i in range(n)
     ]
     lm = from_frames(frames)
     if size is not None:
         lm = correct_aspect(lm, size[0], size[1], parse_aspect(ASPECT))
-    x = preprocess(lm, load_keypoint_set(KEYPOINT_SET), "shoulder", NUM_FRAMES)
+    if kaggle:
+        x = kaggle_input(lm)
+    else:
+        x = preprocess(lm, load_keypoint_set(KEYPOINT_SET), "shoulder", NUM_FRAMES)
     return {"frames": frames, "size": size, "expected": [float(f"{v:.7g}") for v in x.reshape(-1)]}
 
 
@@ -67,6 +75,25 @@ def main() -> None:
     }
     OUT.write_text(json.dumps(fixture) + "\n", encoding="utf-8")
     print(f"wrote {OUT}")
+    kaggle = {
+        "spec": {
+            "model_id": "fixture-kaggle",
+            "input": "kaggle_islr",
+            "keypoint_indices": list(POINTS),
+            "center_index": CENTER,
+            "max_frames": MAX_LEN,
+            "aspect_ref": ASPECT,
+            "confidence_threshold": 0.5,
+            "labels": [{"gloss": "A", "english": "a"}],
+        },
+        "windows": {
+            "portrait, face in most frames": window(4, 14, [360, 640], kaggle=True),
+            "no source size, one frame": window(5, 1, None, kaggle=True),
+            "landscape, two frames": window(6, 2, [640, 480], kaggle=True),
+        },
+    }
+    KAGGLE_OUT.write_text(json.dumps(kaggle) + "\n", encoding="utf-8")
+    print(f"wrote {KAGGLE_OUT}")
 
 
 if __name__ == "__main__":

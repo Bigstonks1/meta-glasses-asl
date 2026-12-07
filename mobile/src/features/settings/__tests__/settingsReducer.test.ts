@@ -19,13 +19,14 @@ describe('settings screen', () => {
       { type: 'window-picked', value: 5500 },
       { type: 'transport-picked', value: 'websocket' },
       { type: 'classifier-picked', value: 'phone_int8' },
+      { type: 'threshold-picked', value: 0.8 },
       { type: 'save-pressed' },
     ]);
 
     expect(effects).toEqual([
       {
         type: 'save-settings',
-        draft: { ...initialSettingsState(DEFAULT_SETTINGS, ['mock']).draft, serverUrl: 'http://192.168.1.20:8001', apiKey: 'k', windowMs: 5500, transport: 'websocket', classifier: 'phone_int8' },
+        draft: { ...initialSettingsState(DEFAULT_SETTINGS, ['mock']).draft, serverUrl: 'http://192.168.1.20:8001', apiKey: 'k', windowMs: 5500, transport: 'websocket', classifier: 'phone_int8', confidenceThreshold: 0.8 },
       },
     ]);
   });

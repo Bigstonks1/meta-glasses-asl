@@ -61,12 +61,14 @@ A runtime setting (Settings screen), stored on the device. Defaults point at the
 ## Recognition on the phone
 
 With **Settings → Landmarks computed on → Phone landmarks**, the **Recognition** setting picks who
-recognizes a push window: the laptop, or the sign classifier on the phone (fp32 or int8). The
+recognizes a push window: the laptop, or a sign classifier on the phone: the served model (fp32 or
+int8), the model trained on webcam video only (`webcam`), or the Kaggle ISLR 1st model (`kaggle`). The
 classifier is trained on ASL Citizen data, so it is never committed or uploaded to EAS. To install it:
 
 1. Export it once (`docs/results/onnx_export/README.md`).
 2. Copy each variant into the app: from `backend/`, run
    `uv run --group onnx python -m asl_ml.onnx_export --model-dir <artifact> --bundle-to ../mobile/assets/models/classifier/<variant>`.
+   The variants are `fp32`, `int8`, `webcam` and `kaggle`.
 3. Reload the app. The dev client gets the model from Metro.
 
 Until then, `npm run fetch:models` writes placeholders, and the app says that the model is missing.
