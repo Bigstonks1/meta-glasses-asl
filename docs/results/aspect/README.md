@@ -45,5 +45,7 @@ The files above stay as committed. A–C in the new files are a rerun on another
   `glasses_like`'s zoom-out already loses the hands about as often as the real glasses do.
 - Top-1 on the same 3,184 clips: `transformer-hpl-v1` 59.5 → 56.8 (−2.7, CI −3.4 to −2.0);
   `transformer-hpl-vidaug-v1` 72.1 → 70.7 (−1.4, CI −1.9 to −0.8). Top-5: −2.2 and −0.6.
-- Conclusion: once `correct_aspect` is on, the portrait width costs about 1–3 points top-1, so we
-  don't retrain on portrait data.
+- Conclusion: once `correct_aspect` is on, the portrait width costs about 1–3 points top-1, so a
+  portrait retrain has little to win back. The video-level portrait retrain in
+  [`../aspect_train/`](../aspect_train/) (2026-12-05) confirms this: training on portrait clips
+  gives no gain once the server corrects the frame shape.
