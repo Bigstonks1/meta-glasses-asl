@@ -227,7 +227,10 @@ uv run python -m asl_ml.aspect_eval --model-dir ../artifacts/models/transformer-
 On the test split: accuracy per source frame size with and without `correct_aspect`, and 4:3 clips
 re-distorted to portrait (`--portrait 360x640`) geometry. Writes `artifacts/eval/<model_id>/aspect.md`
 and caches per-clip frame sizes in `artifacts/eval/frame_sizes.csv` (read from the first decoded
-frame, as extraction saw it). Results: `docs/results/aspect/`.
+frame, as extraction saw it). `--portrait-window` adds Part D: a 9:16 window
+(`--window-aspect`) cut from the `glasses_like` test landmarks, with hands dropped when more than
+`--hand-out` (0.5) of their points are outside, i.e. the narrower field of view of a portrait frame.
+Results: `docs/results/aspect/`.
 
 `evaluate` adds, per condition, the change vs `clean` in percentage points with a 95% paired
 bootstrap CI over the clips both conditions have (`--reference` picks another baseline).

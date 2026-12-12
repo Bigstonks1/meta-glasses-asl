@@ -6,7 +6,14 @@ On the ASL Citizen test split (unseen signers), clean landmarks:
   A. top-1/top-5 per source frame size, as served today (no correction);
   B. the same clips with correct_aspect(ref) applied per clip (ASL_ASPECT_REF);
   C. ref-shaped clips re-distorted as if filmed on a --portrait frame (default 360x640, the
-     glasses' stream), i.e. the geometry error the glasses add, isolated from everything else.
+     glasses' stream), i.e. the geometry error the glasses add, isolated from everything else;
+  D. (optional, --portrait-window [DIR], default landmarks/asl_citizen/glasses_like) the narrow
+     width of a portrait frame: a --window-aspect (9:16) window, full frame height, is cut from
+     each clip, centred on the clip-mean shoulder midpoint +/- --window-offset of its width (seeded
+     per clip by crc32 of the clip stem). A hand is dropped (NaN) in a frame when more than
+     --hand-out of its points fall outside; pose and face are kept (MediaPipe pose extrapolates).
+     Geometry is left as is, i.e. what the server sees after correct_aspect (ASL_ASPECT_REF=4:3).
+     Landmark-level approximation, not real glasses footage.
 Deltas are paired over the same clips, with 95% bootstrap CIs. Frame sizes come from the first
 decoded frame of each video (as landmark extraction saw it) and are cached in
 <artifacts>/eval/frame_sizes.csv. Writes <artifacts>/eval/<model_id>/aspect.md.
@@ -15,6 +22,7 @@ decoded frame of each video (as landmark extraction saw it) and are cached in
 import argparse
 import csv
 import json
+import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -32,7 +40,7 @@ from asl_ml.data import (
     read_split,
 )
 from asl_ml.evaluate import bootstrap_ci, topk_correct
-from asl_ml.landmarks import Landmarks, load_npz
+from asl_ml.landmarks import PARTS, Landmarks, load_npz
 from asl_ml.preprocess import correct_aspect, model_input, parse_aspect
 from asl_ml.train import pick_device
 
@@ -69,6 +77,52 @@ def squash_y(lm: Landmarks, k: float) -> Landmarks:
     return Landmarks(xyz=xyz, pose_visibility=lm.pose_visibility, t_ms=lm.t_ms)
 
 
+HANDS = ("left_hand", "right_hand")
+
+
+def portrait_window(
+    lm: Landmarks,
+    src_aspect: float,
+    out_aspect: float,
+    hand_out: float,
+    offset: float,
+    rng: np.random.Generator,
+) -> Landmarks:
+    """Keep only what a full-height out_aspect window of a src_aspect frame would see (Part D).
+
+    The window is centred on the clip-mean shoulder midpoint (0.5 without pose), shifted by up to
+    +/- offset of its width. A present hand is set to NaN in a frame when more than hand_out of its
+    points fall outside the window. Pose and face are kept; coordinates are not rescaled.
+    """
+    xyz = lm.xyz.copy()
+    w = out_aspect / src_aspect  # window width as a fraction of the source frame width
+    pose = PARTS["pose"][0]
+    mid = (xyz[:, pose + 11, 0] + xyz[:, pose + 12, 0]) / 2
+    cx = float(np.nanmean(mid)) if np.isfinite(mid).any() else 0.5
+    cx += rng.uniform(-offset, offset) * w
+    lo, hi = cx - w / 2, cx + w / 2
+    for part in HANDS:
+        s, n = PARTS[part]
+        x = xyz[:, s : s + n, 0]
+        present = np.isfinite(x).all(axis=1)
+        with np.errstate(invalid="ignore"):
+            outside = ((x < lo) | (x > hi)).mean(axis=1)
+        xyz[present & (outside > hand_out), s : s + n] = np.nan
+    return Landmarks(xyz=xyz, pose_visibility=lm.pose_visibility, t_ms=lm.t_ms)
+
+
+def hand_frame_ratio(lms: list[Landmarks]) -> float:
+    """Fraction of all frames (over all clips) with at least one hand detected."""
+    have = total = 0
+    for lm in lms:
+        any_hand = np.zeros(len(lm.xyz), bool)
+        for part in HANDS:
+            any_hand |= np.isfinite(lm.xyz[:, PARTS[part][0], 0])
+        have += int(any_hand.sum())
+        total += len(any_hand)
+    return have / max(total, 1)
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--model-dir", type=Path, required=True)
@@ -79,6 +133,21 @@ def main(argv=None) -> None:
     p.add_argument("--data-root", type=Path, default=None)
     p.add_argument("--artifacts-root", type=Path, default=None)
     p.add_argument("--device", default="auto")
+    p.add_argument(
+        "--portrait-window",
+        nargs="?",
+        const="landmarks/asl_citizen/glasses_like",
+        default=None,
+        metavar="LANDMARKS_DIR",
+        help="also run Part D on these landmarks (default dir: landmarks/asl_citizen/glasses_like)",
+    )
+    p.add_argument("--window-aspect", default="9:16", help="portrait window shape in D (W:H)")
+    p.add_argument(
+        "--hand-out", type=float, default=0.5, help="D: drop a hand above this fraction outside"
+    )
+    p.add_argument(
+        "--window-offset", type=float, default=0.05, help="D: max window shift, fraction of width"
+    )
     a = p.parse_args(argv)
 
     root, arts = data_root(a.data_root), artifacts_root(a.artifacts_root)
@@ -181,10 +250,49 @@ def main(argv=None) -> None:
         + (", so the rows of A compare different people" if mixed == 0 else "")
         + "; B and C are paired on the same clips.",
     ]
+    if a.portrait_window:
+        lines += portrait_part(a, root, clips, video_of, sizes, g2l, probs, acc, delta, c)
     out = arts / "eval" / cfg["model_id"]
     out.mkdir(parents=True, exist_ok=True)
     (out / "aspect.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
+
+
+def portrait_part(a, root, clips, video_of, sizes, g2l, probs, acc, delta, c) -> list[str]:
+    """Part D: run the model on a landmarks dir before and after the portrait window."""
+    out_aspect = parse_aspect(a.window_aspect)
+    items, missing = build_items(clips, root / a.portrait_window, g2l)
+    items = [it for it in items if video_of[it.path.stem] in sizes]
+    y = np.array([it.label for it in items])
+    base = [load_npz(it.path)[0] for it in items]
+    cut = []
+    for it, lm in zip(items, base, strict=True):
+        w, h = sizes[video_of[it.path.stem]]
+        rng = np.random.default_rng(zlib.crc32(it.path.stem.encode()))
+        cut.append(portrait_window(lm, w / h, out_aspect, a.hand_out, a.window_offset, rng))
+    for name, lms in (("window_base", base), ("window", cut)):
+        pr = probs(lms)
+        c[name] = {k: topk_correct(pr, y, k) for k in (1, 5)}
+    m = np.ones(len(y), bool)
+    return [
+        "",
+        f"## D. {a.window_aspect} portrait window on {a.portrait_window} "
+        f"(hand dropped if > {a.hand_out:.0%} of its points are outside, "
+        f"offset ±{a.window_offset:.0%} of the window width)",
+        "",
+        "| Clips | Frames with a hand (before → after) | Base top-1 | Base top-5 | "
+        "Window top-1 | Window top-5 | Δ top-1 | Δ top-5 |",
+        "|---|---|---|---|---|---|---|---|",
+        f"| {len(y)} | {100 * hand_frame_ratio(base):.1f}% → {100 * hand_frame_ratio(cut):.1f}% | "
+        + " | ".join(acc(m, "window_base") + acc(m, "window") + delta(m, "window_base", "window"))
+        + " |",
+        "",
+        f"{missing} clips without landmarks. A landmark-level approximation of a portrait frame's "
+        "narrower field of view, not real glasses footage. The window is applied without "
+        f"correct_aspect: coordinates keep the source geometry, which for the {a.ref} clips is "
+        f"what the server gives the model for a portrait frame with ASL_ASPECT_REF={a.ref} (other "
+        "source shapes keep their raw geometry, as in A).",
+    ]
 
 
 if __name__ == "__main__":
